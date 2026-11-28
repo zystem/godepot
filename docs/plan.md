@@ -1,6 +1,6 @@
 # godepot: plan
 
-Explanation. Draft of 2026-11-16, updated 2026-11-20. Step 2 (the blob layer), most of step 1 (the skeleton), step 0 (the probes), step 3 (raw, accounts, tokens), step 4 (OCI, hosted) and step 5 (proxy and group) are built and run against a real rqlite and a real blobgate; [status.md](status.md) says what, and what is not. Steps 6 and the rest are not done. The requirements (S1, R3, P6, ...) are those of [spec.md](spec.md).
+Explanation. Draft of 2026-11-16, updated 2026-11-29. Step 2 (the blob layer), most of step 1 (the skeleton), step 0 (the probes), step 3 (raw, accounts, tokens), step 4 (OCI, hosted) and step 5 (proxy and group) are built and run against a real rqlite and a real blobgate; [status.md](status.md) says what, and what is not. Steps 6 and the rest are not done. The requirements (S1, R3, P6, ...) are those of [spec.md](spec.md).
 
 The plan has two halves: the steps, each with what proves it is done, and the traps of other products, each with the way round it and the step that proves the way round works.
 
@@ -27,12 +27,40 @@ The plan has two halves: the steps, each with what proves it is done, and the tr
 | 8 | **CI identity and single sign-on** (in parts: **passwords of local accounts, `npm login` done 2026-11-22**, [api.md](api.md); **CI jobs by OIDC done 2026-11-26**, [ci-jobs.md](ci-jobs.md), proved with a real job of GitHub Actions, no other CI; **LDAP and grants by group done 2026-11-27**, [ldap.md](ldap.md); single sign-on of people, `docker login` not yet) | A1 (OIDC, LDAP), A3, A5 | a job of GitHub Actions publishes with no stored secret (whether Woodpecker gives a job such a token was not checked); the LDAP tests run against the stand `dc1.test.local` |
 | 9 | **apt, rpm, Helm classic** | F3, F4: publications, signatures | 50 uploads during `apt update` loops of 20 clients: no "Hash Sum mismatch"; a rollback to the previous publication; the signing key never in the clear in a dump of the database |
 | 10 | **Out and in** | O6, O7: export, import, the importers for Nexus and Artifactory | a repository exported and served by a plain web server installs with the real client; a Nexus and an Artifactory in containers, filled by script, imported with every checksum equal |
-| 11 | **Scanner hook, events, web pages** | P10, O5, O8 | a scanner that is down, with both `fail_open` and `fail_closed`; a page with a hostile README runs no script |
+| 11 | **Scanner hook, events, web pages** | P10, O5, O8 | a scanner that is down, with both `fail_open` and `fail_closed`; from an empty database to a pushed and pulled image with the browser and the client only; a page with a hostile README runs no script |
 | 12 | **1.0** | N1 measured; a soak of 7 days under load with a node of blobgate taken away and returned; the production checklist, troubleshooting by message, FAQ, upgrade page | the figures in the README, with dates; an upgrade from every 0.x release in CI |
+
+**Next, before step 9** (decided 2026-11-29): every setting of the server moves to the database and the API (O1), with the users file below, and the settings file goes away. Nothing is deployed yet, so there is no import of an old file. The web pages (O8) follow on the same API. Later, a **Terraform provider** (O9) in a repository of its own: `terraform apply` sets up an empty server and a second `plan` shows no change.
 
 Tier 2 formats NuGet and Cargo, and tier 3, come after 1.0, one per release, each by the script of step 6.
 
 The order inside the plan follows the risk: the steps that can show the design wrong (0, 2, 4, 5) come first, and the formats that only add work come after.
+
+### The users file, a sketch
+
+Not built; the words may change. Decided 2026-11-29: the file is written by people, so it is YAML.
+
+```yaml
+users:
+  alice:
+    password_hash: "$2y$12$..."   # bcrypt; `htpasswd -nB alice` prints it after "alice:"
+    rights:
+      - repositories: [files, images]
+        actions: [read, write]
+  ci-build:
+    robot: true                   # no password; gets in with tokens
+    rights:
+      - repositories: [files]
+        paths: [releases/**]
+        actions: [read, write]
+groups:                           # groups of the directory
+  developers:
+    rights:
+      - repositories: ["*"]
+        actions: [read]
+```
+
+A right has the words of a grant of today ([settings-file.md](settings-file.md)). An unknown word or a name given twice is an error. YAML needs the first dependency for a format: the standard library of Go has none.
 
 ## The traps, and the way round each
 
