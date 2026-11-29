@@ -10,7 +10,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -28,11 +27,7 @@ func TestOCIThroughTheProgram(t *testing.T) {
 	if err := testutil.Reset(ctx, mustDB(t)); err != nil {
 		t.Fatal(err)
 	}
-	file := filepath.Join(t.TempDir(), "godepot.json")
-	if err := os.WriteFile(file, []byte(ociSettings), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("GODEPOT_CONFIG_FILE", file)
+	putSettings(t, ociSettings, nil)
 	if code, out, errs := runCmd("new-account", "root", "-admin"); code != 0 {
 		t.Fatalf("new-account: %d %q %q", code, out, errs)
 	}

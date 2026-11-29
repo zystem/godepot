@@ -1,21 +1,42 @@
-# The settings file
+# The settings
 
-Reference. The file that `GODEPOT_CONFIG_FILE` names ([configuration.md](configuration.md)): the repositories, and which account may do what in them. JSON, because the program has no other format in its standard library; every word that is not below is an error. `godepot validate` checks it and names every problem at once; `serve` reads it at start and again on `SIGHUP`, and keeps the settings in use when the new file is wrong.
+Reference. What the operator sets up: the repositories, which account may do what in them, who is trusted to sign the tokens of CI jobs, the directory people log in with, and the limits of the server. All of it is **kept in the database** and changed **through the API**, with no restart and no file; web pages for it are not built yet. The environment keeps only what is needed to start ([configuration.md](configuration.md)). Accounts and tokens are made while the program runs ([access.md](access.md), [api.md](api.md)): the settings say what an account may do, not who it is.
 
-Accounts and tokens are **not** in the file: they are made while the program runs and live in the database ([access.md](access.md), [api.md](api.md)). The file says what an account may do; the database says who the account is.
+## How to set a thing
 
-```json
-{
-  "repositories": [
-    {"name": "files", "format": "raw", "kind": "hosted", "overwrite_paths": ["latest/**"], "quota_bytes": 10737418240},
-    {"name": "public", "format": "raw", "kind": "hosted", "anonymous_read": true}
-  ],
-  "grants": [
-    {"account": "ci-build", "repositories": ["files"], "paths": ["releases/**"], "actions": ["read", "write"]},
-    {"account": "reader", "repositories": ["*"], "actions": ["read"]}
-  ]
-}
+Each thing has an address. `GET` reads it, `PUT` writes it **whole** (the same write may be made twice), `DELETE` removes it. A call needs an admin account and a token with the action `admin` on `*`. What is written is what is read back.
+
+| Thing | Address | Body of `PUT` |
+|---|---|---|
+| a repository | `/api/v1/repositories/<name>` | the words of [`repositories`](#repositories); `name` may be left out |
+| the rights of an account | `/api/v1/accounts/<name>/rights` | `{"rights": [...]}`, each with the words of [`grants`](#grants) but `account` and `group` |
+| the rights of a group of the directory | `/api/v1/groups/<name>/rights` | the same |
+| a trusted issuer | `/api/v1/issuers/<name>` | the words of [`issuers`](#issuers) |
+| a trust | `/api/v1/trusts/<name>` | the words of [`trusts`](#trusts) |
+| the directory | `/api/v1/ldap` | the words of [`ldap`](#ldap) |
+| the limits of the server | `/api/v1/server` | the words of [`server`](#server) |
+
+Lists: `GET /api/v1/repositories`, `/api/v1/rights`, `/api/v1/issuers`, `/api/v1/trusts`; everything at once: `GET /api/v1/settings`.
+
+```bash
+curl -s -X PUT -H "Authorization: Bearer $ADMIN" localhost:18100/api/v1/repositories/files -d '{"format": "raw", "kind": "hosted"}'
+curl -s -X PUT -H "Authorization: Bearer $ADMIN" localhost:18100/api/v1/accounts/ci-build/rights -d '{"rights": [{"repositories": ["files"], "actions": ["read", "write"]}]}'
 ```
+
+```
+{"name":"files","format":"raw","kind":"hosted"}
+{"rights":[{"repositories":["files"],"actions":["read","write"]}]}
+```
+
+## What holds for every change
+
+- **It is checked against all the other settings** and every problem is named (`400`). A word that is not below is an error.
+- A removal that something else needs is refused (`409`): a repository that a group holds, an issuer of a trust, the directory while groups have rights.
+- The `format` and `kind` of a repository cannot be changed (`409`).
+- A repository is removed only when it holds nothing, in the trash either (`409`). Its stored password goes with it. **Not built:** a call that empties and removes it. A write that arrives at another replica in the same two seconds as the removal may be left behind, and is seen again if a repository of that name is made.
+- The replica that took the call uses the change at once; **the others within about two seconds**, or at once on `SIGHUP`.
+- `password_env` and `token_env` take only names that begin with **`GODEPOT_CRED_`**: who may change settings must not be able to send another variable of the process to a server of their own.
+- Each change is a line of the audit log (`settings.write`, `settings.delete`), without the body.
 
 ## `repositories`
 
@@ -48,7 +69,7 @@ Accounts and tokens are **not** in the file: they are made while the program run
 |---|---|---|
 | `url` | **required** | The address of the registry: its origin, and a path when it has one (`https://registry-1.docker.io`, `https://example.com/files`). `http` or `https`; no user name, query or fragment in it. Only you set it: it is never taken from a request (P9). |
 | `username` | none | The user name for basic authentication. Its password is given with the API ([secrets.md](secrets.md)) or named by `password_env`; with neither godepot answers `502`. |
-| `password_env` | none: the password kept in the database | The **name of an environment variable** that holds the password, say `NAME`; or `NAME_FILE` names a file that holds it. It is then used instead of the database. The password is never in the settings file. godepot refuses to use the repository (`502`) when neither `NAME` nor `NAME_FILE` gives a password, both are set, or the file cannot be read. A new password in the file is used by the next request, with no restart. |
+| `password_env` | none: the password kept in the database | The **name of an environment variable** that holds the password; it begins with `GODEPOT_CRED_`. `NAME_FILE` names a file that holds it instead. It is then used instead of the database. godepot refuses to use the repository (`502`) when neither `NAME` nor `NAME_FILE` gives a password, both are set, or the file cannot be read. |
 | `token_env` | none: the token kept in the database, if there is one and no `username` | The name of an environment variable that holds a bearer token, sent as `Authorization: Bearer`; or its file, `NAME_FILE`, as for `password_env`. Not with `password_env`. |
 | `token_hosts` | none | Hosts, besides the upstream's own, that may be sent the credentials when the upstream answers `401` and names them as its token service (Docker Hub: `auth.docker.io`). With none, a token service on another host is asked with no credentials: an anonymous token, which is what Docker Hub gives for public images. Credentials are never sent after a redirect to another host. |
 | `file_hosts` | none | Hosts, besides the upstream's own, that an index of the upstream may name for its files (PyPI: `files.pythonhosted.org`; npm: a host that the packument names for tarballs, when it is not the upstream's own). A file on any other host is not fetched. They are never sent credentials. |
@@ -62,11 +83,9 @@ Accounts and tokens are **not** in the file: they are made while the program run
 | `negative_ttl` | `10m` | How long a "not found" is remembered, per name. `0s`: not at all. An error of the upstream is never remembered as "not found". |
 | `immutable_paths` | none | For `raw`: patterns of the files that cannot change upstream. When the upstream gives other bytes for one after `ttl`, the cached bytes stay, the audit log has a line, and `godepot_upstream_changed_total` counts it. |
 
-A change of an upstream's words is taken at `SIGHUP` with the rest of the file.
-
 ## `issuers`
 
-Who is trusted to sign the tokens of CI jobs ([ci-jobs.md](ci-jobs.md)). With none, `POST /api/v1/oidc/token` accepts nothing. Read again on `SIGHUP`.
+Who is trusted to sign the tokens of CI jobs ([ci-jobs.md](ci-jobs.md)). With none, `POST /api/v1/oidc/token` accepts nothing.
 
 | Word | Default | Meaning |
 |---|---|---|
@@ -78,12 +97,13 @@ Who is trusted to sign the tokens of CI jobs ([ci-jobs.md](ci-jobs.md)). With no
 
 ## `trusts`
 
-Which job may become which robot. A trust is tried in the order of the file; the first whose issuer and `claims` fit is used (the request may name the `account` when several fit).
+Which job may become which robot. Trusts are tried in the order of their names; the first whose issuer and `claims` fit is used (the request may name the `account` when several fit).
 
 | Word | Default | Meaning |
 |---|---|---|
+| `name` | the name of the address | 1 to 63 of `a-z 0-9 . _ -`. |
 | `issuer` | **required** | The `name` of an issuer. |
-| `account` | **required** | A **robot** account that is not an admin. It must exist and be enabled when the job asks, not when the file is read. Its grants limit the token. |
+| `account` | **required** | A **robot** account that is not an admin. It must exist and be enabled when the job asks. Its grants limit the token. |
 | `claims` | **required** | **The lock: read [ci-jobs.md](ci-jobs.md).** An object of claim name and pattern (the same two wildcards as below); **every** one must fit. At least one of `sub`, `repository`, `repository_id`, `repository_owner`, `repository_owner_id`, `project_path`, `project_id`, `namespace_path`, `namespace_id` must be there with a value that does not begin with `*`. A claim that the token lacks, or that is a list or an object, does not fit. |
 | `repositories` | `["*"]` | Patterns of the repositories of the token. |
 | `paths` | every path | Patterns of the paths of the token. |
@@ -91,22 +111,34 @@ Which job may become which robot. A trust is tried in the order of the file; the
 
 ## `ldap`
 
-The directory people log in with ([ldap.md](ldap.md)). With none, only local accounts have passwords. Read again on `SIGHUP`; the password (variable or file) is read at each use.
+The directory people log in with ([ldap.md](ldap.md)). With none, only local accounts have passwords. The password (variable or file) is read at each use.
 
 | Word | Default | Meaning |
 |---|---|---|
 | `url` | **required** | `ldaps://host:636`, or `ldap://host:389` with `start_tls`. No path, no user name. |
 | `start_tls` | `false` | Encrypt an `ldap` connection with StartTLS before anything is sent. **Required for `ldap`**, refused for `ldaps`. |
-| `ca_file` | the system's | A PEM file with certificates to trust: an authority's, or a self-signed server's own. They may also be given through the API (`PUT /api/v1/ldap/ca`, [ldap.md](ldap.md)), with no file. With either, **only** those are trusted. |
-| `server_name` | the host of `url` | A name the server's certificate must have. Not needed when the server shows exactly a certificate you gave (`ca_file` or the API): then the name is checked only if this is set ([ldap.md](ldap.md)). |
+| `ca_file` | not taken | Refused by the API. Give the certificates with `PUT /api/v1/ldap/ca` ([ldap.md](ldap.md)): **only** those are then trusted, else the system's. |
+| `server_name` | the host of `url` | A name the server's certificate must have. Not needed when the server shows exactly a certificate you gave: then the name is checked only if this is set ([ldap.md](ldap.md)). |
 | `bind_dn` | **required** | The service account that searches. It needs to read only. |
-| `password_env` | none: the password kept in the database | The **name of an environment variable** with its password, say `NAME`; or `NAME_FILE` names a file with it. With none, give it with `PUT /api/v1/credentials/ldap` ([secrets.md](secrets.md)). Read at each use of the directory, so a new password needs no restart. |
+| `password_env` | none: the password kept in the database | The **name of an environment variable** with its password, beginning with `GODEPOT_CRED_`; or `NAME_FILE` names a file with it. With none, give it with `PUT /api/v1/credentials/ldap` ([secrets.md](secrets.md)). Read at each use of the directory, so a new password needs no restart. |
 | `user_base` | **required** | Where people are searched (the whole subtree). |
 | `user_filter` | **required** | An LDAP filter with `{user}` (the name that logs in, escaped). It must find one entry, and **should not find disabled people**. |
 | `group_base` | none: no groups | Where groups are searched. Grants for `group` need it. |
 | `group_filter` | `(member={dn})` | The groups of a person; `{dn}` is the person's entry, `{user}` the name. One of them must be there. |
 | `group_name` | `cn` | The attribute of a group that a grant names. |
 | `refresh` | `5m` | How long what the directory said of a person is trusted before it is asked again. |
+
+## `server`
+
+The limits of the server, `PUT /api/v1/server`. A word left out has its default, and `PUT` writes all of them: what the body does not name goes back to the default.
+
+| Word | Default | Meaning |
+|---|---|---|
+| `token_max_days` | `90` (1 to 3650) | The longest life a token may be given. |
+| `max_downloads` | `64` (at least 1) | How many blobs and files a replica sends at once. Each holds about 10 MiB of blobgate's memory while it is sent. One over the limit waits up to 5 seconds, then is `503`. |
+| `min_download_rate` | `8192` bytes a second (`0` is no least) | A client that takes less than this is ended. **`0` is dangerous**: a client that reads nothing then keeps a place for ever. |
+| `trash_days` | `7` (`0` is no trash) | How long what is removed stays in the trash ([cleanup.md](cleanup.md)). **`0` is dangerous**: a removal then frees at once and cannot be undone. |
+| `cleanup_seconds` | `3600` (at least 60) | How often the replica that leads runs the cleanup policies. |
 
 ## `grants`
 

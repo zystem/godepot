@@ -7,13 +7,13 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/zystem/godepot/internal/meta"
+	"github.com/zystem/godepot/internal/settings"
 	"github.com/zystem/godepot/internal/testutil"
 )
 
@@ -22,22 +22,17 @@ const rawSettings = `{
  "grants": [{"account": "ci-build", "repositories": ["files"], "actions": ["read", "write"]}]
 }`
 
-// The whole program with a real rqlite and a real blobgate: the accounts and the token are made by the commands, the file is written and read by HTTP, and the settings are read again on SIGHUP.
+// The whole program with a real rqlite and a real blobgate: the accounts and the token are made by the commands, a file is written and read by HTTP, and a change of the settings is taken while it runs.
 func TestRawThroughTheProgram(t *testing.T) {
 	standEnv(t)
 	ctx := context.Background()
 	if err := testutil.Reset(ctx, mustDB(t)); err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
-	file := filepath.Join(dir, "godepot.json")
-	if err := os.WriteFile(file, []byte(rawSettings), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("GODEPOT_CONFIG_FILE", file)
-	t.Setenv("GODEPOT_TOKEN_MAX_DAYS", "7")
+	week := 7
+	store := putSettings(t, rawSettings, &settings.Limits{TokenMaxDays: &week})
 
-	if code, out, errs := runCmd("validate"); code != 0 || !strings.Contains(out, "settings file: ok (1 repositories, 1 grants)") {
+	if code, out, errs := runCmd("validate"); code != 0 || !strings.Contains(out, "settings of the database: ok (1 repositories, 1 rights)") {
 		t.Fatalf("validate: %d %q %q", code, out, errs)
 	}
 	if code, out, _ := runCmd("new-account", "ci-build", "-robot"); code != 0 || !strings.Contains(out, "account ci-build (robot) made") {
@@ -126,8 +121,8 @@ func TestRawThroughTheProgram(t *testing.T) {
 		t.Fatalf("a repository that is not in the file: %d", c)
 	}
 
-	// the settings are read again on SIGHUP: a new repository appears; a file that is not right is refused and the old settings stay
-	if err := os.WriteFile(file, []byte(strings.Replace(rawSettings, `[{"name": "files"`, `[{"name": "docs", "format": "raw", "kind": "hosted"}, {"name": "files"`, 1)), 0o600); err != nil {
+	// what is changed in the database (by another replica, say) is taken into use by itself; settings that are not right are refused and those in use stay
+	if err := store.Set(ctx, settings.KindRepository, "docs", &settings.Repo{Name: "docs", Format: "raw", Kind: "hosted"}, "test"); err != nil {
 		t.Fatal(err)
 	}
 	waitFor := func(what string, ok func() bool) {
@@ -140,15 +135,16 @@ func TestRawThroughTheProgram(t *testing.T) {
 		}
 		t.Fatalf("%s did not happen", what)
 	}
-	_ = syscall.Kill(os.Getpid(), syscall.SIGHUP)
 	waitFor("the new repository", func() bool { c, _ := call("GET", "/repository/docs/x", tok, nil); return c == 403 })
-	if err := os.WriteFile(file, []byte(`{"repositories": [{"name": "files", "format": "nonsense", "kind": "hosted"}]}`), 0o600); err != nil {
+	if _, err := mustDB(t).Exec(ctx, meta.S(`UPDATE config SET body = '{"name":"files","format":"nonsense","kind":"hosted"}' WHERE kind = 'repository' AND name = 'files'`),
+		meta.S(`UPDATE config_rev SET rev = rev + 1`)); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = testutil.Reset(context.Background(), mustDB(t)) }) // the settings of this test, one of them broken, must not stop the tests that follow
 	_ = syscall.Kill(os.Getpid(), syscall.SIGHUP)
 	time.Sleep(500 * time.Millisecond)
 	if c, _ := call("GET", "/repository/files/big/data.bin", tok, nil, "Range", "bytes=0-9"); c != 206 {
-		t.Fatalf("after a settings file that is not right the settings in use stay: %d", c)
+		t.Fatalf("after settings that are not right the ones in use stay: %d", c)
 	}
 
 	if c, b := call("GET", "/repository/files/", tok, nil); c != 200 || !strings.Contains(string(b), "big/data.bin") {

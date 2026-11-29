@@ -22,7 +22,7 @@ cat >"$work/settings.json" <<EOT
  {"name": "$all", "format": "pypi", "kind": "group", "members": ["$pub", "$mine"], "write_to": "$mine", "claims": ["corp-"]}
 ], "grants": []}
 EOT
-export GODEPOT_CONFIG_FILE="$work/settings.json" GODEPOT_PORT=$port GODEPOT_METRICS_PORT=$mport
+export GODEPOT_PORT=$port GODEPOT_METRICS_PORT=$mport
 acct="pyrun-$RANDOM$RANDOM"
 "$work/godepot" migrate >/dev/null || { echo "pypi-run: migrate failed" >&2; exit 1; }
 "$work/godepot" new-account "$acct" -admin >/dev/null 2>&1 || { echo "pypi-run: the account could not be made" >&2; exit 1; }
@@ -30,6 +30,7 @@ token="$("$work/godepot" new-token "$acct" -life 24h -repositories '*' -actions 
 "$work/godepot" serve >"$work/serve.log" 2>&1 &
 pid=$!
 for _ in $(seq 50); do curl -s -o /dev/null "http://127.0.0.1:$port/healthz" && break; sleep 0.2; done
+tools/test/apply.sh "$work/godepot" "http://127.0.0.1:$port" "$work/settings.json" || exit 1
 report() { printf '%-8s %-8s %s\n' "$1" "$2" "$3"; [ "$2" = ok ] || [ "$2" = skipped ] || fail=1; }
 metric() { curl -s "http://127.0.0.1:$mport/metrics" | awk -v k="$1{repo=\"$2\"}" 'index($0, k) == 1 {print $2}'; }
 index="http://$acct:$token@127.0.0.1:$port/repository/$all/simple/"

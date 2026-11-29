@@ -30,7 +30,7 @@ Explanation. The assets, who may attack, what answers it and what is left. Made 
 | The main port (HTTPS with a certificate, else plain HTTP): the formats under `/repository/` and `/v2/`, the API under `/api/v1/` | anyone on the network | authentication on every request; without a token only what `anonymous_read` allows; `login`, `password`, `oidc/token` take their credential in the body; body limits |
 | The metrics port (off by default) | anyone who reaches it | read only; no authentication |
 | Outgoing: upstreams, JWKS of issuers, the directory, rqlite, blobgate | — | see the table above |
-| The settings file and the environment | the operator | checked as a whole; secrets are not written in the file: they are sealed in the database or named by variables |
+| The settings (API) and the environment | an admin token; the operator of the machine | checked as a whole; secrets are not in the settings; only `GODEPOT_CRED_` variables can be named. **An admin can make the server ask any address**, private ones with `allow_private` |
 | The seal key file (`GODEPOT_SEAL_KEY_FILE`) | the operator; the program makes it, mode 0600 | with the database it opens the sealed passwords: keep its copy apart from the database's backup |
 | Build and release | who can push or tag | CI, one release workflow, signatures |
 

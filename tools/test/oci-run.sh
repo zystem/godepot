@@ -20,7 +20,7 @@ go build -o "$work/godepot" ./cmd/godepot || exit 1
 cat >"$work/settings.json" <<'EOF'
 {"repositories": [{"name": "conf", "format": "oci", "kind": "hosted"}, {"name": "reg", "format": "oci", "kind": "hosted"}], "grants": []}
 EOF
-export GODEPOT_CONFIG_FILE="$work/settings.json" GODEPOT_PORT=$port GODEPOT_METRICS_PORT=0
+export GODEPOT_PORT=$port GODEPOT_METRICS_PORT=0
 acct="ocirun-$RANDOM$RANDOM" # a name of its own: the database of the stand may hold the accounts of other runs
 "$work/godepot" migrate >/dev/null || { echo "oci-run: migrate failed" >&2; exit 1; }
 "$work/godepot" new-account "$acct" -admin >/dev/null 2>&1 || { echo "oci-run: the account could not be made" >&2; exit 1; }
@@ -28,6 +28,7 @@ token="$("$work/godepot" new-token "$acct" -life 24h -repositories '*' -actions 
 "$work/godepot" serve >"$work/serve.log" 2>&1 &
 pid=$!
 for _ in $(seq 50); do curl -s -o /dev/null "http://127.0.0.1:$port/v2/" && break; sleep 0.2; done
+tools/test/apply.sh "$work/godepot" "http://127.0.0.1:$port" "$work/settings.json" || exit 1
 
 report() { # name, status, detail
   printf '%-12s %-8s %s\n' "$1" "$2" "$3"

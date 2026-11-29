@@ -483,7 +483,7 @@ func (h *OCI) fetchBlob(w http.ResponseWriter, r *http.Request, q format.Request
 		hd.Set("Content-Length", strconv.FormatInt(resp.ContentLength, 10))
 	}
 	src := &format.ReadErr{R: resp.Body}
-	tee := format.NewTee(w, h.Rate, func() { w.WriteHeader(http.StatusOK) })
+	tee := format.NewTee(w, h.Rate.Get(), func() { w.WriteHeader(http.StatusOK) })
 	up, err := format.Through(ctx, h.Blobs, src, hx, tee)
 	if err != nil {
 		if src.Err != nil {

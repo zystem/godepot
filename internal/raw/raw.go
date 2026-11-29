@@ -35,7 +35,7 @@ type Raw struct {
 	Reads, Writes, Deletes, Refused *metrics.Counter
 	// Downloads limits the files being sent at once (nil: no limit); Rate is the least speed of a client in bytes a second (0: none); Active shows how many are going on (docs/spec.md, P11).
 	Downloads *format.Gate
-	Rate      int64
+	Rate      *format.Speed
 	Active    *metrics.Gauge
 	// Layout says how a format built on this one names things (nil: the format raw itself).
 	Layout *Layout
@@ -514,7 +514,7 @@ func (h *Raw) get(w http.ResponseWriter, r *http.Request, q format.Request) {
 	}
 	defer rc.Close()
 	w.WriteHeader(code)
-	_, _ = format.CopyPaced(w, rc, h.Rate) // a client that goes away, or is too slow, ends the copy; the status has been sent
+	_, _ = format.CopyPaced(w, rc, h.Rate.Get()) // a client that goes away, or is too slow, ends the copy; the status has been sent
 }
 
 func (h *Raw) delete(w http.ResponseWriter, r *http.Request, q format.Request) {
@@ -537,7 +537,7 @@ func (h *Raw) delete(w http.ResponseWriter, r *http.Request, q format.Request) {
 			fail(w, http.StatusNotFound, "no such file", nil)
 			return
 		}
-		if h.Trash != nil && h.Trash.Days > 0 {
+		if h.Trash != nil && h.Trash.DaysNow() > 0 {
 			// To the trash, where it can be put back for a time (C3); the item is called by its path.
 			_, err = h.Trash.Move(ctx, q.Repo.Name, []string{a.id}, path, "", q.Actor(), "delete")
 		} else {

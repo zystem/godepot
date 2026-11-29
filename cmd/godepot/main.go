@@ -50,7 +50,7 @@ var stdin io.Reader = os.Stdin
 const usage = `usage: godepot <command>
 
   serve        run: migrate the database, serve the repositories and the API, do the background work while holding the lease
-  validate     check the settings and the settings file, and that the database and blobgate can be used (writes nothing that stays)
+  validate     check the settings of the environment and of the database, and that the database and blobgate can be used (writes nothing that stays)
   new-account  make an account: new-account NAME [-robot] [-admin]
   set-password set the password of a user account: the password is the first line of the standard input: set-password NAME
   new-token    make a token and print it once: new-token ACCOUNT -life 720h -repositories files -actions read,write [-paths 'releases/**']
@@ -96,7 +96,7 @@ func run(args []string, env func(string) string, stdout, stderr io.Writer) int {
 	fix := fs.Bool("fix", false, "reconcile: remove the keys that nothing names (without it nothing is removed)")
 	robot := fs.Bool("robot", false, "new-account: a robot (an account for a program), not a user")
 	admin := fs.Bool("admin", false, "new-account: an admin account (every action on every repository; its tokens still have their own scope)")
-	life := fs.Duration("life", 0, "new-token: how long the token lives, like 720h (required; at most GODEPOT_TOKEN_MAX_DAYS)")
+	life := fs.Duration("life", 0, "new-token: how long the token lives, like 720h (required; at most the token_max_days of the server)")
 	repos := fs.String("repositories", "", "new-token: the repositories (or patterns) the token is for, separated by commas")
 	paths := fs.String("paths", "", "new-token: the paths (patterns) the token is for, separated by commas; none is every path")
 	acts := fs.String("actions", "", "new-token: what the token may do: read, write, delete, promote, admin, separated by commas")
@@ -273,22 +273,24 @@ func newApp(cfg *Config, out, errOut io.Writer) *app {
 		},
 		leader: reg.Gauge("godepot_leader", "1 while this replica holds the lease of the background work, else 0."),
 		up:     reg.Gauge("godepot_up", "1 while the program is running."),
-		active: reg.Gauge("godepot_downloads_active", "Files and blobs being sent to clients now (about 10 MiB of blobgate's memory each); the most is GODEPOT_MAX_DOWNLOADS."),
+		active: reg.Gauge("godepot_downloads_active", "Files and blobs being sent to clients now (about 10 MiB of blobgate's memory each); the most is the max_downloads of the server."),
 	}
 	a.db = meta.NewRqlite(cfg.RqliteURL)
 	a.store = blobgate.New(cfg.BlobgateURL, cfg.Tenant, cfg.Secret, cfg.Store)
 	a.layer = &blob.Layer{DB: a.db, Store: a.store, Grace: cfg.Grace, UploadTTL: cfg.UploadTTL}
-	a.auth = &auth.Store{DB: a.db, MaxLife: cfg.TokenMaxLife}
+	a.auth = &auth.Store{DB: a.db, Life: func() time.Duration { return a.limits().TokenMaxLife() }}
 	a.audit = &audit.Log{DB: a.db, Log: a.log}
-	gate := format.NewGate(cfg.MaxDownloads, 5*time.Second) // one for every door: what limits is the memory of blobgate
+	gate := format.NewGate(settings.DefaultMaxDownloads, 5*time.Second) // one for every door: what limits is the memory of blobgate
+	rate := &format.Speed{}
+	rate.Set(settings.DefaultMinDownloadRate)
 	a.secrets = &seal.Store{DB: a.db}
 	pool := &upstream.Pool{DB: a.db, M: a.m.upstream, Secrets: a.secrets}
 	a.oci = &oci.OCI{Up: pool, Blobs: a.layer, DB: a.db, Audit: a.audit, Reads: a.m.reads, Writes: a.m.writes, Deletes: a.m.deletes, Refused: a.m.refused, Active: a.m.active,
-		Downloads: gate, Rate: int64(cfg.MinRate), UploadTTL: cfg.UploadTTL}
-	a.trash = &trash.Trash{DB: a.db, Blobs: a.layer, Audit: a.audit, Days: cfg.TrashDays}
+		Downloads: gate, Rate: rate, UploadTTL: cfg.UploadTTL}
+	a.trash = &trash.Trash{DB: a.db, Blobs: a.layer, Audit: a.audit, Keep: func() int { return a.limits().Trash() }}
 	a.reads = &format.ReadLog{}
 	rawFormat := &raw.Raw{Up: pool, Blobs: a.layer, DB: a.db, Audit: a.audit, Reads: a.m.reads, Writes: a.m.writes, Deletes: a.m.deletes, Refused: a.m.refused,
-		Downloads: gate, Rate: int64(cfg.MinRate), Active: a.m.active, LastRead: a.reads, Trash: a.trash}
+		Downloads: gate, Rate: rate, Active: a.m.active, LastRead: a.reads, Trash: a.trash}
 	a.srv = &server.Server{Auth: a.auth, Audit: a.audit, Refused: a.m.refused, Formats: map[string]format.Format{
 		"raw":   rawFormat,
 		"go":    gomod.New(rawFormat),
@@ -306,6 +308,12 @@ func newApp(cfg *Config, out, errOut io.Writer) *app {
 	a.srv.Cleanup, a.srv.Trash = a.clean, a.trash
 	a.srv.Secrets, a.srv.CredentialChanged = a.secrets, pool.Forgot
 	a.srv.Settings.Store(&settings.Settings{})
+	a.srv.Config = &settings.Store{DB: a.db}
+	a.srv.Applied = func(set *settings.Settings) {
+		l := set.Limits()
+		gate.SetLimit(l.Downloads())
+		rate.Set(int64(l.Rate()))
+	}
 	var rnd [6]byte
 	_, _ = rand.Read(rnd[:])
 	host, _ := os.Hostname()
@@ -339,6 +347,9 @@ func (a *app) start(ctx context.Context, checkStore bool) error {
 	}
 	if err := meta.Migrate(ctx, a.db); err != nil {
 		return err
+	}
+	if err := a.srv.Reload(ctx); err != nil {
+		return fmt.Errorf("the settings: %w", err)
 	}
 	if checkStore {
 		if err := a.store.Check(ctx); err != nil {
@@ -456,17 +467,33 @@ func (a *app) resetSealKey(ctx context.Context) error {
 	return nil
 }
 
-// loadSettings reads the settings file (if there is one) and gives it to the server.
-func (a *app) loadSettings() error {
-	if a.cfg.ConfigFile == "" {
-		return nil
+// limits are the limits of the server as the settings in use give them.
+func (a *app) limits() settings.Limits { return a.srv.Settings.Load().Limits() }
+
+// settingsEvery is how long a replica may go on with settings that another replica changed.
+const settingsEvery = 2 * time.Second
+
+// followSettings takes into use what was changed in the database, and also reads it at once on SIGHUP.
+func (a *app) followSettings(ctx context.Context, hup <-chan os.Signal) {
+	tick := time.NewTicker(settingsEvery)
+	defer tick.Stop()
+	said := ""
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-hup:
+		case <-tick.C:
+		}
+		if err := a.srv.Reload(ctx); err != nil {
+			if ctx.Err() == nil && err.Error() != said { // once for each reason, not every two seconds
+				said = err.Error()
+				a.log.Error("the settings were not read again; the ones in use stay", "error", said)
+			}
+		} else {
+			said = ""
+		}
 	}
-	set, err := settings.Load(a.cfg.ConfigFile)
-	if err != nil {
-		return err
-	}
-	a.srv.Settings.Store(set)
-	return nil
 }
 
 func (a *app) newToken(ctx context.Context, account string, life time.Duration, repos, paths, acts []string, note string) error {
@@ -488,17 +515,21 @@ func (a *app) validate(ctx context.Context) error {
 	if a.cert != nil {
 		fmt.Fprintf(a.out, "tls: ok (the certificate ends %s)\n", a.cert.ends())
 	}
-	if a.cfg.ConfigFile != "" {
-		if err := a.loadSettings(); err != nil {
-			return err
-		}
-		set := a.srv.Settings.Load()
-		fmt.Fprintf(a.out, "settings file: ok (%d repositories, %d grants)\n", len(set.Repositories), len(set.Grants))
-	}
 	if _, err := a.db.Query(ctx, meta.S("SELECT 1")); err != nil {
 		return fmt.Errorf("the database does not answer: %w", err)
 	}
 	fmt.Fprintln(a.out, "database: ok")
+	if set, _, err := a.srv.Config.Load(ctx); err != nil {
+		// a database that was never migrated has no table of them yet
+		if rows, qerr := a.db.Query(ctx, meta.S(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'config'`)); qerr != nil || len(rows) > 0 {
+			return fmt.Errorf("the settings: %w", err)
+		}
+		fmt.Fprintln(a.out, "settings of the database: none yet (migrate or serve makes the tables)")
+	} else if err := set.Check(); err != nil {
+		return fmt.Errorf("the settings: %w", err)
+	} else {
+		fmt.Fprintf(a.out, "settings of the database: ok (%d repositories, %d rights)\n", len(set.Repositories), len(set.Grants))
+	}
 	if a.cfg.SealKeyFile == "" {
 		return errNoSealKey
 	}
@@ -560,9 +591,6 @@ func (a *app) server(addr string, h http.Handler) *http.Server {
 }
 
 func (a *app) serve(ctx context.Context) error {
-	if err := a.loadSettings(); err != nil {
-		return err
-	}
 	if err := a.openCertificate(); err != nil {
 		return err
 	}
@@ -573,24 +601,10 @@ func (a *app) serve(ctx context.Context) error {
 		return err
 	}
 	a.m.up.Set(1)
-	// SIGHUP reads the settings file again; a file that is not right is refused and the settings in use stay.
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP)
 	defer signal.Stop(hup)
-	go func() {
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-hup:
-				if err := a.loadSettings(); err != nil {
-					a.log.Error("the settings file was not read again; the settings in use stay", "error", err.Error())
-				} else {
-					a.log.Info("the settings file was read again")
-				}
-			}
-		}
-	}()
+	go a.followSettings(ctx, hup)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", healthz)
 	mux.HandleFunc("/readyz", func(w http.ResponseWriter, r *http.Request) {
@@ -712,7 +726,7 @@ func (a *app) policies(ctx context.Context) {
 		a.m.collected.Add("trash", int64(n))
 		a.log.Info("collected", "trash", n)
 	}
-	if time.Since(a.lastCleanup) < a.cfg.CleanupEvery {
+	if time.Since(a.lastCleanup) < a.limits().CleanupEvery() {
 		return
 	}
 	a.lastCleanup = time.Now()

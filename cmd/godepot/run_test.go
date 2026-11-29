@@ -67,7 +67,7 @@ func TestCommandsAgainstTheStand(t *testing.T) {
 		t.Fatalf("serve with no key file named: %d %q", code, errs)
 	}
 	t.Setenv("GODEPOT_SEAL_KEY_FILE", keyFile)
-	if code, out, errs := runCmd("validate"); code != 0 || out != "settings: ok\ndatabase: ok\nseal key: not made yet (serve makes it)\nstore: ok\n" {
+	if code, out, errs := runCmd("validate"); code != 0 || !strings.HasPrefix(out, "settings: ok\ndatabase: ok\nsettings of the database: ") || !strings.HasSuffix(out, "seal key: not made yet (serve makes it)\nstore: ok\n") {
 		t.Fatalf("validate: %d %q %q", code, out, errs)
 	}
 	if code, out, errs := runCmd("migrate"); code != 0 || !strings.Contains(out, "the schema of the database is at version") {

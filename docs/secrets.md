@@ -36,7 +36,7 @@ curl -s -H "Authorization: Bearer $TOKEN" localhost:18100/api/v1/credentials
 
 ## Or a variable or a file
 
-Name it in the settings with `password_env` or `token_env` ([settings-file.md](settings-file.md)). Then godepot takes the variable `NAME`, or the file that `NAME_FILE` names, and the database is not looked at; a `PUT` for that name is `409`.
+Name it in the settings with `password_env` or `token_env` ([settings.md](settings.md)). Then godepot takes the variable `NAME`, or the file that `NAME_FILE` names, and the database is not looked at; a `PUT` for that name is `409`.
 
 ## Move to another key
 

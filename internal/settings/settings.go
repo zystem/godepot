@@ -1,5 +1,5 @@
-// Package settings reads the settings file: the repositories and who may do what in them (docs/spec.md, O1). The file is JSON, checked as a whole (every problem at once, an unknown word is a problem),
-// read at start and on SIGHUP. Accounts and tokens are not in it: they are made at run time and live in the database.
+// Package settings is what the operator sets up: the repositories, who may do what in them, who is trusted, the directory and the limits of the server (docs/spec.md, O1). It is kept in the database
+// (store.go) and checked as a whole: every problem at once. Accounts and tokens are made at run time and are not part of it.
 package settings
 
 import (
@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net/url"
-	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -209,6 +208,8 @@ type Settings struct {
 	Trusts  []Trust  `json:"trusts,omitempty"`
 	// LDAP is the directory that people log in with (docs/spec.md, A1, A4). Default none.
 	LDAP *LDAP `json:"ldap,omitempty"`
+	// Server are the limits of the server; none is every default.
+	Server *Limits `json:"server,omitempty"`
 }
 
 // LDAP is where the directory is and how people and groups are found in it.
@@ -291,6 +292,8 @@ type Issuer struct {
 
 // Trust lets a token of the issuer whose claims fit become a token of the robot account.
 type Trust struct {
+	// Name is how the trust is addressed in the API.
+	Name    string            `json:"name,omitempty"`
 	Issuer  string            `json:"issuer"`
 	Account string            `json:"account"`
 	Claims  map[string]string `json:"claims"`
@@ -409,20 +412,6 @@ func Parse(r io.Reader) (*Settings, error) {
 	return s, nil
 }
 
-// Load reads the file at path.
-func Load(path string) (*Settings, error) {
-	f, err := os.Open(path) // #nosec G304 -- the path is the operator's own setting
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	s, err := Parse(f)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	return s, nil
-}
-
 // Check says everything that is wrong with the settings.
 func (s *Settings) Check() error {
 	var errs []error
@@ -521,6 +510,7 @@ func (s *Settings) Check() error {
 	}
 	s.checkTrust(add)
 	s.checkLDAP(add)
+	s.Limits().check(add)
 	return errors.Join(errs...)
 }
 
@@ -605,7 +595,7 @@ func (s *Settings) checkGroup(who string, r *Repo, add func(string, ...any)) {
 		case m == r.Name:
 			add("%s: the group is a member of itself", who)
 		case mr == nil:
-			add("%s: member %q is not a repository of the file", who, m)
+			add("%s: member %q is not a repository", who, m)
 		case mr.Format != r.Format:
 			add("%s: member %q has the format %s, the group has %s", who, m, mr.Format, r.Format)
 		case seen[m]:

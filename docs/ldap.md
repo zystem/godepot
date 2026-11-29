@@ -1,6 +1,6 @@
 # Log in with a directory (LDAP, Active Directory)
 
-How-to. People log in with the name and password of your directory, and get rights by their groups. Why it is shaped so: [access.md](access.md); every word of the settings: [settings-file.md](settings-file.md). What was run is in [Checked](#checked).
+How-to. People log in with the name and password of your directory, and get rights by their groups. Why it is shaped so: [access.md](access.md); every word of the settings: [settings.md](settings.md). What was run is in [Checked](#checked).
 
 ## 1. A service account and its certificate
 
@@ -20,7 +20,7 @@ The name matters for an authority because it signs for many machines: without th
 
 Without a given certificate (the machine's own list of authorities) the name is always checked.
 
-The password of the service account is never in the settings file. Give it to godepot with the API once it runs (step 4 needs it), and it is kept sealed in the database ([secrets.md](secrets.md)):
+The password of the service account is never in the settings. Give it to godepot with the API once it runs (step 4 needs it), and it is kept sealed in the database ([secrets.md](secrets.md)):
 
 ```bash
 curl -s -o /dev/null -w '%{http_code}\n' -X PUT -H "Authorization: Bearer $TOKEN" --data-binary @ldap-password localhost:18100/api/v1/credentials/ldap
@@ -30,32 +30,34 @@ curl -s -o /dev/null -w '%{http_code}\n' -X PUT -H "Authorization: Bearer $TOKEN
 204
 ```
 
-Or name a variable with `password_env` in the settings (as `GODEPOT_LDAP_PASSWORD` below) and set it, or better its `_FILE` form with the path of a file that holds the password; one of the two, not both:
+Or name a variable with `password_env` in the settings (as `GODEPOT_CRED_LDAP` below) and set it, or better its `_FILE` form with the path of a file that holds the password; one of the two, not both:
 
 ```bash
-export GODEPOT_LDAP_PASSWORD_FILE=/run/secrets/ldap-password
+export GODEPOT_CRED_LDAP_FILE=/run/secrets/ldap-password
 ```
 
 ## 2. The settings
 
 Active Directory:
 
-```json
-{
-  "repositories": [{"name": "files", "format": "raw", "kind": "hosted"}],
-  "ldap": {
-    "url": "ldaps://dc1.example.com:636",
-    "bind_dn": "svc-godepot@example.com",
-    "password_env": "GODEPOT_LDAP_PASSWORD",
-    "user_base": "OU=People,DC=example,DC=com",
-    "user_filter": "(&(objectCategory=person)(sAMAccountName={user})(!(userAccountControl:1.2.840.113556.1.4.803:=2)))",
-    "group_base": "DC=example,DC=com",
-    "group_filter": "(member:1.2.840.113556.1.4.1941:={dn})"
-  },
-  "grants": [
-    {"group": "developers", "repositories": ["files"], "paths": ["dev/**"], "actions": ["read", "write"]}
-  ]
-}
+```bash
+put() { curl -s -o /dev/null -w '%{http_code}\n' -X PUT -H "Authorization: Bearer $ADMIN" "localhost:18100/api/v1/$1" -d "$2"; }
+put repositories/files '{"format": "raw", "kind": "hosted"}'
+put ldap '{
+  "url": "ldaps://dc1.example.com:636",
+  "bind_dn": "svc-godepot@example.com",
+  "user_base": "OU=People,DC=example,DC=com",
+  "user_filter": "(&(objectCategory=person)(sAMAccountName={user})(!(userAccountControl:1.2.840.113556.1.4.803:=2)))",
+  "group_base": "DC=example,DC=com",
+  "group_filter": "(member:1.2.840.113556.1.4.1941:={dn})"
+}'
+put groups/developers/rights '{"rights": [{"repositories": ["files"], "paths": ["dev/**"], "actions": ["read", "write"]}]}'
+```
+
+```
+200
+200
+200
 ```
 
 - **The user filter must not take disabled people.** The last part above does that for Active Directory. Without it a disabled person cannot log in with a password, but **their tokens go on working**.
@@ -98,7 +100,7 @@ It prints nothing.
 - A `PUT` **replaces** what was there. Several certificates may be in one body (an old and a new one during a change).
 - `GET` on the same address shows what is kept; `DELETE` removes it. A change takes effect at the next question to the directory, with no restart.
 - Only certificates are taken: a body with a private key, with nothing readable, with an ended certificate or longer than 64 KiB is `400`.
-- Instead, or as well, the settings may name a file: `"ca_file": "/etc/godepot/ca.pem"`. With a certificate given either way, **only those are trusted**, not the system's.
+- With a certificate given, **only those are trusted**, not those of the system.
 
 ## 4. Log in
 

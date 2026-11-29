@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -79,15 +81,33 @@ func Token() string {
 	return hex.EncodeToString(b)
 }
 
-// Gate limits how many things go on at once (the downloads of blobs: docs/spec.md, P11). A nil Gate lets everything through.
+// Gate limits how many things go on at once (the downloads of blobs: docs/spec.md, P11). The limit may be changed while it is used. A nil Gate lets everything through.
 type Gate struct {
-	slots chan struct{}
-	wait  time.Duration
+	mu          sync.Mutex
+	used, limit int
+	freed       chan struct{} // closed, and made anew, when a place may have come free
+	wait        time.Duration
 }
 
 // NewGate makes a gate that lets n through at once, and makes the n+1st wait for up to wait.
 func NewGate(n int, wait time.Duration) *Gate {
-	return &Gate{slots: make(chan struct{}, n), wait: wait}
+	return &Gate{limit: n, freed: make(chan struct{}), wait: wait}
+}
+
+// wake lets those who wait look again. The caller holds the lock.
+func (g *Gate) wake() {
+	close(g.freed)
+	g.freed = make(chan struct{})
+}
+
+// SetLimit changes how many go through at once. Those that are in stay.
+func (g *Gate) SetLimit(n int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if n != g.limit {
+		g.limit = n
+		g.wake()
+	}
 }
 
 // Acquire takes a place and returns what gives it back; ok is false when no place came free in time.
@@ -97,13 +117,27 @@ func (g *Gate) Acquire(ctx context.Context) (release func(), ok bool) {
 	}
 	t := time.NewTimer(g.wait)
 	defer t.Stop()
-	select {
-	case g.slots <- struct{}{}:
-		return func() { <-g.slots }, true
-	case <-t.C:
-		return nil, false
-	case <-ctx.Done():
-		return nil, false
+	for {
+		g.mu.Lock()
+		if g.used < g.limit {
+			g.used++
+			g.mu.Unlock()
+			return func() {
+				g.mu.Lock()
+				defer g.mu.Unlock()
+				g.used--
+				g.wake()
+			}, true
+		}
+		freed := g.freed
+		g.mu.Unlock()
+		select {
+		case <-freed:
+		case <-t.C:
+			return nil, false
+		case <-ctx.Done():
+			return nil, false
+		}
 	}
 }
 
@@ -112,7 +146,23 @@ func (g *Gate) InUse() int {
 	if g == nil {
 		return 0
 	}
-	return len(g.slots)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.used
+}
+
+// Speed is the least speed of a client in bytes a second (0: none). It may be changed while it is used; a nil one is none.
+type Speed struct{ v atomic.Int64 }
+
+// Set changes it.
+func (s *Speed) Set(n int64) { s.v.Store(n) }
+
+// Get reads it.
+func (s *Speed) Get() int64 {
+	if s == nil {
+		return 0
+	}
+	return s.v.Load()
 }
 
 type paced struct {

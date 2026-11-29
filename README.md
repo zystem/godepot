@@ -4,7 +4,7 @@
 
 **godepot is a repository manager (packages and images for `docker`, `mvn`, `npm`, `pip`, `go`) that keeps every byte in [blobgate](https://github.com/zystem/blobgate), once, and frees the disk by itself.**
 
-> **Status, 2026-11-28: early, before 1.0** (settings and tables may still change). **Six formats are served**, each as hosted, proxy and group repositories: `raw` (files by path, with `curl`), `oci` (images, Helm charts and any artifact), `go`, `pypi`, `npm` and `maven`. People and programs get in with tokens, with the password of a local account or of LDAP or Active Directory, and CI jobs with their own signed token (OIDC). Also: cleanup with a trash, cooldown and block lists for proxies, an audit log, metrics, HTTPS on its own port (optional). **Not built:** apt, rpm and Helm repositories, promotion and builds, single sign-on of people in a browser, web pages, signed tags. What is built, what was run and what was not: [docs/status.md](docs/status.md); what comes next: [docs/spec.md](docs/spec.md) and [docs/plan.md](docs/plan.md).
+> **Status, 2026-11-29: early, before 1.0** (settings and tables may still change). **Six formats are served**, each as hosted, proxy and group repositories: `raw` (files by path, with `curl`), `oci` (images, Helm charts and any artifact), `go`, `pypi`, `npm` and `maven`. People and programs get in with tokens, with the password of a local account or of LDAP or Active Directory, and CI jobs with their own signed token (OIDC). Also: cleanup with a trash, cooldown and block lists for proxies, an audit log, metrics, HTTPS on its own port (optional). Everything is set up through the API and kept in the database. **Not built:** apt, rpm and Helm repositories, promotion and builds, single sign-on of people in a browser, web pages, signed tags. What is built, what was run and what was not: [docs/status.md](docs/status.md); what comes next: [docs/spec.md](docs/spec.md) and [docs/plan.md](docs/plan.md).
 
 ## When to use it, and when not
 
@@ -55,51 +55,62 @@ curl -s -X PUT localhost:18090/v1/admin/stores/main -H "Authorization: Bearer an
 {"checked":true,"name":"main"}
 ```
 
-Write the settings file: one repository, and a robot that may read and write in it ([docs/settings-file.md](docs/settings-file.md)):
+Look at what is there. The environment holds only what is needed to start; repositories and rights are set later, through the API, and kept in the database ([docs/settings.md](docs/settings.md)):
 
 ```bash
-cat > godepot.json <<'EOF'
-{
-  "repositories": [{"name": "files", "format": "raw", "kind": "hosted"}],
-  "grants": [{"account": "ci-build", "repositories": ["files"], "actions": ["read", "write"]}]
-}
-EOF
-G="docker run --rm --network host --read-only -v $PWD/godepot.json:/godepot.json:ro -e GODEPOT_CONFIG_FILE=/godepot.json -e GODEPOT_RQLITE_URL=http://127.0.0.1:4011 -e GODEPOT_BLOBGATE_URL=http://127.0.0.1:18090 -e GODEPOT_BLOBGATE_TENANT=godepot -e GODEPOT_BLOBGATE_SECRET=a-godepot-secret-16-chars -e GODEPOT_BLOBGATE_STORE=main -v godepot-key:/var/lib/godepot -e GODEPOT_SEAL_KEY_FILE=/var/lib/godepot/seal.key godepot"
+G="docker run --rm --network host --read-only -e GODEPOT_RQLITE_URL=http://127.0.0.1:4011 -e GODEPOT_BLOBGATE_URL=http://127.0.0.1:18090 -e GODEPOT_BLOBGATE_TENANT=godepot -e GODEPOT_BLOBGATE_SECRET=a-godepot-secret-16-chars -e GODEPOT_BLOBGATE_STORE=main -v godepot-key:/var/lib/godepot -e GODEPOT_SEAL_KEY_FILE=/var/lib/godepot/seal.key godepot"
 $G validate
 ```
 
 ```
 settings: ok
-settings file: ok (1 repositories, 1 grants)
 database: ok
+settings of the database: none yet (migrate or serve makes the tables)
 seal key: not made yet (serve makes it)
 store: ok
 ```
 
-Make the tables, the account and a token for it (here the account gets in with a token, which has a scope and an end date; a user may also have a password or come from a directory, [docs/access.md](docs/access.md)):
+Make the tables, a robot that will use the files, an admin that sets the server up, and a token for each ([docs/access.md](docs/access.md)):
 
 ```bash
 $G migrate
 $G new-account ci-build -robot 2>/dev/null
+$G new-account root -admin 2>/dev/null
 TOKEN=$($G new-token ci-build -life 24h -repositories files -actions read,write 2>token.err)
+ADMIN=$($G new-token root -life 1h -repositories '*' -actions admin 2>/dev/null)
 cat token.err
 ```
 
 ```
-the schema of the database is at version 9
+the schema of the database is at version 10
 account ci-build (robot) made
-token 31b258b6a231 for ci-build, valid until 2026-11-28T23:22:33Z. This is the only time it is shown; it is not kept.
+account root (user) made
+token 9b7a71fb650b for ci-build, valid until 2026-11-29T23:40:48Z. This is the only time it is shown; it is not kept.
 ```
 
-(`new-account` and `new-token` also write a line of the audit log, as JSON, to the standard error; it is cut here. The token is on the standard output, so it is in `$TOKEN` and not on the screen. The first line is `migrate`'s.)
+(The commands also write lines of the audit log, as JSON, to the standard error; they are cut here. A token is on the standard output, so it is in the variable and not on the screen. The first line is `migrate`'s.)
 
-Run it, and write, read and list a file:
+Run it, and set it up: one repository, and the right of the robot to read and write in it:
 
 ```bash
-docker run -d --name godepot --network host --read-only -v $PWD/godepot.json:/godepot.json:ro -e GODEPOT_CONFIG_FILE=/godepot.json -e GODEPOT_RQLITE_URL=http://127.0.0.1:4011 \
+docker run -d --name godepot --network host --read-only -e GODEPOT_RQLITE_URL=http://127.0.0.1:4011 \
   -e GODEPOT_BLOBGATE_URL=http://127.0.0.1:18090 -e GODEPOT_BLOBGATE_TENANT=godepot -e GODEPOT_BLOBGATE_SECRET=a-godepot-secret-16-chars -e GODEPOT_BLOBGATE_STORE=main \
   -v godepot-key:/var/lib/godepot -e GODEPOT_SEAL_KEY_FILE=/var/lib/godepot/seal.key -e GODEPOT_METRICS_PORT=18101 godepot serve
 sleep 5
+curl -s -X PUT -H "Authorization: Bearer $ADMIN" localhost:18100/api/v1/repositories/files -d '{"format": "raw", "kind": "hosted"}'
+curl -s -X PUT -H "Authorization: Bearer $ADMIN" localhost:18100/api/v1/accounts/ci-build/rights -d '{"rights": [{"repositories": ["files"], "actions": ["read", "write"]}]}'
+```
+
+```
+{"name":"files","format":"raw","kind":"hosted"}
+{"rights":[{"repositories":["files"],"actions":["read","write"]}]}
+```
+
+(`docker run` prints the id of the container first; it is cut.)
+
+Write, read and list a file:
+
+```bash
 echo hello > hello.txt
 curl -s -u x:$TOKEN -X PUT --data-binary @hello.txt -H "Content-Type: text/plain" localhost:18100/repository/files/docs/hello.txt
 curl -s -u x:$TOKEN localhost:18100/repository/files/docs/hello.txt
@@ -111,7 +122,7 @@ curl -s -u x:$TOKEN localhost:18100/repository/files/docs/
 {"path":"docs/hello.txt","sha256":"5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03","size":6}
 hello
 hell
-{"items":[{"path":"docs/hello.txt","size":6,"sha256":"5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03","content_type":"text/plain","created_at":1795821759}]}
+{"items":[{"path":"docs/hello.txt","size":6,"sha256":"5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03","content_type":"text/plain","created_at":1795909254}]}
 ```
 
 A file is immutable (other bytes at the same path are refused, the same bytes are fine), and a request with no token is turned away:
@@ -146,7 +157,7 @@ would remove (dry: nothing was changed, use -fix) 0 keys that nothing names
 
 Two blobs, not one: the bytes of the refused write (`bye`) were taken in and are kept until the grace time (24 hours) has passed, in case a client was about to name them; then the collector removes them.
 
-Run on 2026-11-28 with the image of this repository and blobgate 0.6.1, as shown. The outputs are the ones that run printed, except the lines said above to be cut, and the token and its id, which are different every time; the `created_at` and the end date are those of that run. Not run by a test: a test that runs this page is still to do. Remove it all with `docker rm -f godepot blobgate bg-rq gd-rq && docker volume rm godepot-key`.
+Run on 2026-11-29 with the image of this repository and blobgate 0.6.1, as shown. The outputs are the ones that run printed, except the lines said above to be cut, and the token and its id, which are different every time; the `created_at` and the end date are those of that run. Not run by a test: a test that runs this page is still to do. Remove it all with `docker rm -f godepot blobgate bg-rq gd-rq && docker volume rm godepot-key`.
 
 **Next:** [docs/proxy-howto.md](docs/proxy-howto.md) (a proxy of Docker Hub and a group), [docs/oci-clients.md](docs/oci-clients.md) (the same account and token push images and charts), [docs/raw.md](docs/raw.md) (every request of the format), [docs/access.md](docs/access.md) (accounts, scopes: why it is so), [docs/api.md](docs/api.md) (the API, the audit log).
 
@@ -163,7 +174,7 @@ Run on 2026-11-28 with the image of this repository and blobgate 0.6.1, as shown
 ## Words
 
 * **blob**: bytes named by their SHA-256, kept once in blobgate however many owners need them.
-* **repository**: a named place of one format, set in the settings file. It is `hosted` (written by you), a `proxy` (a copy of an upstream, made on demand) or a `group` (several read as one), and has one format.
+* **repository**: a named place of one format, set through the API. It is `hosted` (written by you), a `proxy` (a copy of an upstream, made on demand) or a `group` (several read as one), and has one format.
 * **account**, **token**: who, and what they carry to get in. An account gets in with tokens (a user also with a password, its own or a directory's); a token has an owner, a scope and an end date, and is shown once.
 * **audit log**: a line, in the log and in the database, for every write, delete, refusal and change of accounts.
 * **reference**: a record that an owner (an asset, an upload in progress) needs a blob. A blob nothing names is garbage after a grace time.
@@ -178,7 +189,7 @@ Run on 2026-11-28 with the image of this repository and blobgate 0.6.1, as shown
 |---|---|
 | know what it will be | [docs/spec.md](docs/spec.md), [docs/plan.md](docs/plan.md) (with the traps of other products, and the way round each) |
 | know how bytes are kept, and what a crash leaves | [docs/blob-layer.md](docs/blob-layer.md) |
-| set it up | [docs/configuration.md](docs/configuration.md) (every setting, command and exit code), [docs/settings-file.md](docs/settings-file.md) (repositories and grants) |
+| set it up | [docs/configuration.md](docs/configuration.md) (every setting, command and exit code), [docs/settings.md](docs/settings.md) (repositories and grants) |
 | connect | [docs/tls.md](docs/tls.md) (HTTPS, or plain HTTP inside), [docs/proxy-howto.md](docs/proxy-howto.md) (Docker Hub and your own images behind one address), [docs/oci-clients.md](docs/oci-clients.md) (`helm`, `oras`, `crane`, `skopeo`, `cosign` against the format `oci`), [docs/oci.md](docs/oci.md) (every request of it), [docs/raw.md](docs/raw.md) (the format `raw`), [docs/gomod.md](docs/gomod.md), [docs/pypi.md](docs/pypi.md), [docs/npm.md](docs/npm.md), [docs/maven.md](docs/maven.md) (the formats `go`, `pypi`, `npm`, `maven`), [docs/api.md](docs/api.md) (tokens, the API, the audit log), [docs/ci-jobs.md](docs/ci-jobs.md) (publish from CI with no stored secret), [docs/ldap.md](docs/ldap.md) (log in with LDAP or Active Directory), [docs/access.md](docs/access.md) (how it works and why) |
 | watch it | [docs/metrics.md](docs/metrics.md) |
 | report a bug, ask, contribute | [issues](https://github.com/zystem/godepot/issues), [CONTRIBUTING.md](CONTRIBUTING.md), [GOVERNANCE.md](GOVERNANCE.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) |

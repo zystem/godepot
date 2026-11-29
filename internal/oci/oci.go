@@ -33,7 +33,7 @@ type OCI struct {
 	Reads, Writes, Deletes, Refused *metrics.Counter
 	// Downloads limits the blobs being sent at once (nil: no limit). Rate is the least speed of a client that is being sent a blob, in bytes a second (0: no least).
 	Downloads *format.Gate
-	Rate      int64
+	Rate      *format.Speed
 	// Active is set to the number of downloads going on (nil: not shown).
 	Active *metrics.Gauge
 	// Up holds the clients of the upstreams of the proxy repositories (nil: there are none).

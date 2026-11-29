@@ -1,6 +1,6 @@
 # The format npm
 
-Reference. The registry API of the `npm` command (and `yarn`, `pnpm`, which speak the same words) for hosted, proxy and group repositories of the format `npm`: the packument (the document of a package, full and abbreviated), tarballs, publish, dist-tags, deprecate and unpublish, scopes, and what a proxy and a group do. How a proxy and a group behave in general (time to live, stale answers, pauses, claims) is in [proxy.md](proxy.md); the words of the settings file are in [settings-file.md](settings-file.md).
+Reference. The registry API of the `npm` command (and `yarn`, `pnpm`, which speak the same words) for hosted, proxy and group repositories of the format `npm`: the packument (the document of a package, full and abbreviated), tarballs, publish, dist-tags, deprecate and unpublish, scopes, and what a proxy and a group do. How a proxy and a group behave in general (time to live, stale answers, pauses, claims) is in [proxy.md](proxy.md); the words of the settings are in [settings.md](settings.md).
 
 Like [gomod.md](gomod.md) and [pypi.md](pypi.md) this format is built on `raw`: a tarball is a file of the repository, and the **package** (with its scope, in lower case) is the name that claims and groups work with.
 

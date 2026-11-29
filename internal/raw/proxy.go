@@ -437,7 +437,7 @@ func (h *Raw) fetch(w http.ResponseWriter, r *http.Request, q format.Request, cl
 	if resp.ContentLength >= 0 {
 		hdr.Set("Content-Length", strconv.FormatInt(resp.ContentLength, 10))
 	}
-	tee := format.NewTee(w, h.Rate, func() { w.WriteHeader(http.StatusOK) })
+	tee := format.NewTee(w, h.Rate.Get(), func() { w.WriteHeader(http.StatusOK) })
 	var body io.Reader = src
 	var checks []func(*blob.Upload) error
 	if from.Also != nil {

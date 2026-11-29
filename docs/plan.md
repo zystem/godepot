@@ -30,7 +30,7 @@ The plan has two halves: the steps, each with what proves it is done, and the tr
 | 11 | **Scanner hook, events, web pages** | P10, O5, O8 | a scanner that is down, with both `fail_open` and `fail_closed`; from an empty database to a pushed and pulled image with the browser and the client only; a page with a hostile README runs no script |
 | 12 | **1.0** | N1 measured; a soak of 7 days under load with a node of blobgate taken away and returned; the production checklist, troubleshooting by message, FAQ, upgrade page | the figures in the README, with dates; an upgrade from every 0.x release in CI |
 
-**Next, before step 9** (decided 2026-11-29): every setting of the server moves to the database and the API (O1), with the users file below, and the settings file goes away. Nothing is deployed yet, so there is no import of an old file. The web pages (O8) follow on the same API. Later, a **Terraform provider** (O9) in a repository of its own: `terraform apply` sets up an empty server and a second `plan` shows no change.
+**Before step 9** (decided 2026-11-29): the settings are in the database and the API (O1; **done 2026-11-29**, [settings.md](settings.md); nothing was deployed, so there is no import of a settings file). Next, the users file below. The web pages (O8) follow on the same API. Later, a **Terraform provider** (O9) in a repository of its own: `terraform apply` sets up an empty server and a second `plan` shows no change.
 
 Tier 2 formats NuGet and Cargo, and tier 3, come after 1.0, one per release, each by the script of step 6.
 
@@ -60,7 +60,7 @@ groups:                           # groups of the directory
         actions: [read]
 ```
 
-A right has the words of a grant of today ([settings-file.md](settings-file.md)). An unknown word or a name given twice is an error. YAML needs the first dependency for a format: the standard library of Go has none.
+A right has the words of a grant ([settings.md](settings.md#grants)). An unknown word or a name given twice is an error. YAML needs the first dependency for a format: the standard library of Go has none.
 
 ## The traps, and the way round each
 

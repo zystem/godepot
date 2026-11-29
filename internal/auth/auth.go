@@ -49,6 +49,8 @@ type Store struct {
 	DB meta.DB
 	// MaxLife is the longest life of a token (default DefaultMaxLife).
 	MaxLife time.Duration
+	// Life, when set, is asked for the longest life instead of MaxLife: it is a setting that may change while the program runs.
+	Life func() time.Duration
 	// Now is the clock (default time.Now).
 	Now func() time.Time
 }
@@ -61,6 +63,9 @@ func (s *Store) now() time.Time {
 }
 
 func (s *Store) maxLife() time.Duration {
+	if s.Life != nil {
+		return s.Life()
+	}
 	if s.MaxLife > 0 {
 		return s.MaxLife
 	}
