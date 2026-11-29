@@ -30,7 +30,7 @@ var (
 	ErrUnavailable = errors.New("the directory cannot be asked")
 )
 
-// Config is where the directory is and how to find people in it. See the settings file.
+// Config is where the directory is and how to find people in it. See docs/settings.md.
 type Config struct {
 	URL          string
 	StartTLS     bool

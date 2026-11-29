@@ -28,10 +28,15 @@ import (
 
 // Server is the door.
 type Server struct {
-	Settings atomic.Pointer[settings.Settings] // read at start and replaced on SIGHUP
-	Auth     *auth.Store
-	Audit    *audit.Log
-	Formats  map[string]format.Format
+	Settings atomic.Pointer[settings.Settings] // the copy in use of what the database holds (Reload)
+	// Config keeps the settings; nil: they are what was stored in Settings and cannot be changed by a call.
+	Config *settings.Store
+	// Applied is told the settings that were just taken into use.
+	Applied func(*settings.Settings)
+	loaded  loaded
+	Auth    *auth.Store
+	Audit   *audit.Log
+	Formats map[string]format.Format
 	// Cleanup runs the policies of the repositories and Trash holds what they and people remove (docs/spec.md, C1 to C3); nil: the calls that need them answer 404.
 	Cleanup *cleanup.Engine
 	Trash   *trash.Trash

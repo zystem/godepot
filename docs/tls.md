@@ -30,8 +30,8 @@ godepot validate
 ```
 settings: ok
 tls: ok (the certificate ends 2027-11-28)
-settings file: ok (2 repositories, 1 grants)
 database: ok
+settings of the database: ok (0 repositories, 0 rights)
 seal key: not made yet (serve makes it)
 store: ok
 ```

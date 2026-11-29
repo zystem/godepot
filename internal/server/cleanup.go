@@ -63,7 +63,7 @@ func (s *Server) trashList(w http.ResponseWriter, r *http.Request, p *auth.Princ
 		fail(w, http.StatusServiceUnavailable, "the database is not available: try again")
 		return
 	}
-	reply(w, http.StatusOK, map[string]any{"items": items, "days": s.Trash.Days})
+	reply(w, http.StatusOK, map[string]any{"items": items, "days": s.Trash.DaysNow()})
 }
 
 // trashRestore is POST /api/v1/trash/<id>/restore: the item comes back whole, or (409) a path of it has been written since.

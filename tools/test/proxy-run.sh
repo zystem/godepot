@@ -32,7 +32,7 @@ cat >"$work/settings.json" <<EOT
  {"name": "$web", "format": "raw", "kind": "proxy", "upstream": {"url": "https://raw.githubusercontent.com"}}
 ], "grants": []}
 EOT
-export GODEPOT_CONFIG_FILE="$work/settings.json" GODEPOT_PORT=$port GODEPOT_METRICS_PORT=$mport
+export GODEPOT_PORT=$port GODEPOT_METRICS_PORT=$mport
 acct="proxyrun-$RANDOM$RANDOM"
 "$work/godepot" migrate >/dev/null || { echo "proxy-run: migrate failed" >&2; exit 1; }
 "$work/godepot" new-account "$acct" -admin >/dev/null 2>&1 || { echo "proxy-run: the account could not be made" >&2; exit 1; }
@@ -40,6 +40,7 @@ token="$("$work/godepot" new-token "$acct" -life 24h -repositories '*' -actions 
 "$work/godepot" serve >"$work/serve.log" 2>&1 &
 pid=$!
 for _ in $(seq 50); do curl -s -o /dev/null "http://127.0.0.1:$port/v2/" && break; sleep 0.2; done
+tools/test/apply.sh "$work/godepot" "http://127.0.0.1:$port" "$work/settings.json" || exit 1
 
 report() { printf '%-8s %-8s %s\n' "$1" "$2" "$3"; [ "$2" = ok ] || [ "$2" = skipped ] || fail=1; }
 metric() { curl -s "http://127.0.0.1:$mport/metrics" | awk -v k="$1{repo=\"$2\"}" 'index($0, k) == 1 {print $2}'; }

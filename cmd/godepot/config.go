@@ -24,20 +24,10 @@ type Config struct {
 	CollectEvery time.Duration
 	CollectBatch int
 	LeaseTTL     time.Duration
-	// ConfigFile is the settings file (repositories, grants); "" is none: then no repository is served.
-	ConfigFile string
 	// SealKeyFile is the file with the key that the secrets of the database are sealed with; serve and validate need it.
 	SealKeyFile string
 	// TLSCertFile and TLSKeyFile are the certificate and the key that the port is served with over HTTPS; both empty is plain HTTP.
 	TLSCertFile, TLSKeyFile string
-	// TokenMaxLife is the longest life a token may have.
-	TokenMaxLife time.Duration
-	// MaxDownloads is how many blobs may be sent at once (docs/spec.md, P11); MinRate is the least speed of a client in bytes a second, 0 for none.
-	MaxDownloads int
-	MinRate      int
-	// TrashDays is how long what is removed stays in the trash (docs/spec.md, C3); 0 frees at once. CleanupEvery is how often the policies run.
-	TrashDays    int
-	CleanupEvery time.Duration
 }
 
 func number(env func(string) string, name string, def int, min int) (int, error) {
@@ -104,12 +94,6 @@ func loadConfig(env func(string) string) (*Config, error) {
 	c.CollectEvery = secs("GODEPOT_COLLECT_SECONDS", 60, 1)
 	c.LeaseTTL = secs("GODEPOT_LEASE_SECONDS", 120, 10)
 	c.CollectBatch = num("GODEPOT_COLLECT_BATCH", 200, 1)
-	c.ConfigFile = env("GODEPOT_CONFIG_FILE")
-	c.TokenMaxLife = time.Duration(num("GODEPOT_TOKEN_MAX_DAYS", 90, 1)) * 24 * time.Hour
-	c.MaxDownloads = num("GODEPOT_MAX_DOWNLOADS", 64, 1)
-	c.MinRate = num("GODEPOT_MIN_DOWNLOAD_RATE", 8192, 0)
-	c.TrashDays = num("GODEPOT_TRASH_DAYS", 7, 0)
-	c.CleanupEvery = secs("GODEPOT_CLEANUP_SECONDS", 3600, 60)
 	if c.LeaseTTL > 0 && c.CollectEvery > 0 && c.LeaseTTL < 2*c.CollectEvery {
 		add(fmt.Errorf("GODEPOT_LEASE_SECONDS (%d) is less than twice GODEPOT_COLLECT_SECONDS (%d): the lease would run out between two renewals", c.LeaseTTL/time.Second, c.CollectEvery/time.Second))
 	}

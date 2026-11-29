@@ -1,6 +1,6 @@
 # The format raw
 
-Reference. Files by path, as they are: no names to understand, no index to make. `curl` is the client. Served at `/repository/<repository>/<path>` for a repository of `"format": "raw"` ([settings-file.md](settings-file.md)). Checked by tests that run the whole program against a real rqlite and a real blobgate (`cmd/godepot/raw_test.go`, `internal/server`), and by the try-it of the README.
+Reference. Files by path, as they are: no names to understand, no index to make. `curl` is the client. Served at `/repository/<repository>/<path>` for a repository of `"format": "raw"` ([settings.md](settings.md)). Checked by tests that run the whole program against a real rqlite and a real blobgate (`cmd/godepot/raw_test.go`, `internal/server`), and by the try-it of the README.
 
 Every request needs a token ([api.md](api.md)), as a bearer token (`Authorization: Bearer <token>`) or as the password of basic authentication (any user name; `curl -u x:<token>`), unless the repository has `anonymous_read` and the request only reads. A token is read from that header **only**, never from the address. Without one the answer is `401` with `WWW-Authenticate: Basic`; with a token that may not do this, `403`. The answers carry a JSON body `{"error": "..."}` and sometimes `"info"`.
 
@@ -51,7 +51,7 @@ The answer is `{"items": [{"path", "size", "sha256", "content_type", "created_at
 
 ## Delete: `DELETE /repository/<repository>/<path>`
 
-Needs `delete`. `204`, or `404` when there is no such file. The file is gone at once and **goes to the trash** (`GODEPOT_TRASH_DAYS`, default 7), where it can be put back whole and still holds its bytes ([cleanup.md](cleanup.md)); the audit log has a line `remove`. When it is emptied (after the days, or by hand) its bytes stay for `GODEPOT_GRACE_SECONDS` (24 hours by default), as they may be named by another file or by a push in progress, and are then removed by the collector ([blob-layer.md](blob-layer.md)). With `GODEPOT_TRASH_DAYS=0` there is no trash and the audit line is `delete`.
+Needs `delete`. `204`, or `404` when there is no such file. The file is gone at once and **goes to the trash** (`trash_days`, default 7), where it can be put back whole and still holds its bytes ([cleanup.md](cleanup.md)); the audit log has a line `remove`. When it is emptied (after the days, or by hand) its bytes stay for `GODEPOT_GRACE_SECONDS` (24 hours by default), as they may be named by another file or by a push in progress, and are then removed by the collector ([blob-layer.md](blob-layer.md)). With `GODEPOT_TRASH_DAYS=0` there is no trash and the audit line is `delete`.
 
 ## What is written
 

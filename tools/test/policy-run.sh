@@ -42,7 +42,7 @@ cat >"$work/settings.json" <<EOT
  {"name": "go-block-$sfx", "format": "go", "kind": "proxy", "anonymous_read": true, "upstream": {"url": "https://proxy.golang.org", "block": ["github.com/google/uuid@v1.6.0"]}}
 ], "grants": []}
 EOT
-export GODEPOT_CONFIG_FILE="$work/settings.json" GODEPOT_PORT=$port GODEPOT_METRICS_PORT=$mport
+export GODEPOT_PORT=$port GODEPOT_METRICS_PORT=$mport
 acct="polrun-$RANDOM$RANDOM"
 "$work/godepot" migrate >/dev/null || { echo "policy-run: migrate failed" >&2; exit 1; }
 "$work/godepot" new-account "$acct" -admin >/dev/null 2>&1 || exit 1
@@ -50,6 +50,7 @@ token="$("$work/godepot" new-token "$acct" -life 24h -repositories '*' -actions 
 "$work/godepot" serve >"$work/serve.log" 2>&1 &
 pid=$!
 for _ in $(seq 50); do curl -s -o /dev/null "http://127.0.0.1:$port/healthz" && break; sleep 0.2; done
+tools/test/apply.sh "$work/godepot" "http://127.0.0.1:$port" "$work/settings.json" || exit 1
 base="http://127.0.0.1:$port/repository"
 
 # npm

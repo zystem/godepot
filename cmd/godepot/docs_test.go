@@ -89,9 +89,9 @@ func TestTheBlobLayerPageNamesWhatItReturns(t *testing.T) {
 	}
 }
 
-// Every word of the settings file has its line in docs/settings-file.md (the words are read from the structures the file is read into).
+// Every word of the settings file has its line in docs/settings.md (the words are read from the structures the file is read into).
 func TestEveryWordOfTheSettingsFileIsInItsPage(t *testing.T) {
-	page := read(t, "../../docs/settings-file.md")
+	page := read(t, "../../docs/settings.md")
 	var walk func(reflect.Type)
 	walk = func(ty reflect.Type) {
 		for i := 0; i < ty.NumField(); i++ {
@@ -102,7 +102,7 @@ func TestEveryWordOfTheSettingsFileIsInItsPage(t *testing.T) {
 			}
 			word, _, _ := strings.Cut(f.Tag.Get("json"), ",")
 			if word != "" && !strings.Contains(page, "`"+word+"`") {
-				t.Errorf("the word %q of the settings file is not in docs/settings-file.md", word)
+				t.Errorf("the word %q of the settings file is not in docs/settings.md", word)
 			}
 			if f.Type.Kind() == reflect.Slice && f.Type.Elem().Kind() == reflect.Struct {
 				walk(f.Type.Elem())
@@ -131,8 +131,8 @@ func TestTheAPIAndTheFormatAreInTheirPages(t *testing.T) {
 		}
 	}
 	for _, a := range []string{auth.Read, auth.Write, auth.Delete, auth.Promote, auth.Admin} {
-		if !strings.Contains(read(t, "../../docs/settings-file.md"), "`"+a+"`") {
-			t.Errorf("the action %s is not in docs/settings-file.md", a)
+		if !strings.Contains(read(t, "../../docs/settings.md"), "`"+a+"`") {
+			t.Errorf("the action %s is not in docs/settings.md", a)
 		}
 	}
 	for _, code := range []string{"200", "201", "204", "304", "400", "401", "403", "404", "409", "413", "416", "503"} {
@@ -156,7 +156,7 @@ func TestTheOCIDoorIsInItsPage(t *testing.T) {
 			t.Errorf("the media type %s is not in docs/oci.md", m[1])
 		}
 	}
-	for _, r := range []string{"/blobs/", "/blobs/uploads/", "/manifests/", "/tags/list", "/referrers/", "immutable_tags", "GODEPOT_MAX_DOWNLOADS", "GODEPOT_MIN_DOWNLOAD_RATE", "Docker-Content-Digest", "OCI-Subject", "OCI-Filters-Applied", "Docker-Upload-UUID", "Content-Range", "Retry-After"} {
+	for _, r := range []string{"/blobs/", "/blobs/uploads/", "/manifests/", "/tags/list", "/referrers/", "immutable_tags", "max_downloads", "min_download_rate", "Docker-Content-Digest", "OCI-Subject", "OCI-Filters-Applied", "Docker-Upload-UUID", "Content-Range", "Retry-After"} {
 		if !strings.Contains(page, r) {
 			t.Errorf("%s is not in docs/oci.md", r)
 		}
@@ -191,8 +191,8 @@ func TestTheProxyPageNamesWhatItWrites(t *testing.T) {
 		}
 	}
 	for _, w := range []string{"5 seconds", "5 minutes", "10m", "5m", "16", "2 hours"} {
-		if !strings.Contains(page+read(t, "../../docs/settings-file.md"), w) {
-			t.Errorf("the default %q is not in docs/proxy.md or docs/settings-file.md", w)
+		if !strings.Contains(page+read(t, "../../docs/settings.md"), w) {
+			t.Errorf("the default %q is not in docs/proxy.md or docs/settings.md", w)
 		}
 	}
 }

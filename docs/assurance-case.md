@@ -11,7 +11,7 @@ Explanation. Why the requirements of [security-requirements.md](security-require
 1. **Client to godepot**: nothing from a client is trusted: every request is authenticated and authorized, names and paths are checked.
 2. **godepot to upstreams, issuers, the directory**: their answers are data to check (hashes, signatures, claims, certificates, limits).
 3. **godepot to rqlite and blobgate**: **trusted**. The operator must keep others out.
-4. **Operator to godepot**: the settings file and the environment are trusted.
+4. **Operator to godepot**: the settings that an admin writes and the environment are trusted.
 5. **Build to user**: one workflow builds and signs; the user verifies.
 
 ## 3. Secure design principles

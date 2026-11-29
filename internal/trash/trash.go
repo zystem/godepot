@@ -31,6 +31,16 @@ type Trash struct {
 	Now   func() time.Time
 	// Days is how long an item stays (default 7). 0 is "none": a removal frees at once, as it did before the trash.
 	Days int
+	// Keep, when set, is asked for the days instead of Days: it is a setting that may change while the program runs.
+	Keep func() int
+}
+
+// DaysNow is how long an item stays now.
+func (t *Trash) DaysNow() int {
+	if t.Keep != nil {
+		return t.Keep()
+	}
+	return t.Days
 }
 
 func (t *Trash) now() int64 {
@@ -131,7 +141,7 @@ func (t *Trash) Move(ctx context.Context, repo string, assetIDs []string, name, 
 	for _, a := range p.Assets {
 		stmts = append(stmts, meta.Guard("changed", `SELECT 1 FROM assets WHERE id = ? AND digest = ?`, a.ID, a.Digest))
 	}
-	if t.Days > 0 {
+	if t.DaysNow() > 0 {
 		var digests []string
 		for _, a := range p.Assets {
 			digests = append(digests, a.Digest)
@@ -145,7 +155,7 @@ func (t *Trash) Move(ctx context.Context, repo string, assetIDs []string, name, 
 	for _, c := range p.Components {
 		stmts = append(stmts, meta.S(`DELETE FROM components WHERE id = ?`, c.ID))
 	}
-	if t.Days > 0 {
+	if t.DaysNow() > 0 {
 		body, _ := json.Marshal(p)
 		stmts = append(stmts, meta.S(`INSERT INTO trash (id, repo, name, version, deleted_at, deleted_by, reason, bytes, assets, payload) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			id, repo, name, version, t.now(), actor, reason, bytes, len(p.Assets), string(body)))
@@ -156,7 +166,7 @@ func (t *Trash) Move(ctx context.Context, repo string, assetIDs []string, name, 
 		return "", err
 	}
 	t.Audit.Emit(ev)
-	if t.Days <= 0 {
+	if t.DaysNow() <= 0 {
 		return "", nil
 	}
 	return id, nil
@@ -177,8 +187,8 @@ func (t *Trash) List(ctx context.Context, repo string) ([]Item, error) {
 	out := make([]Item, 0, len(rows))
 	for _, r := range rows {
 		it := Item{ID: meta.Str(r[0]), Repo: meta.Str(r[1]), Name: meta.Str(r[2]), Version: meta.Str(r[3]), DeletedAt: meta.Int(r[4]), DeletedBy: meta.Str(r[5]), Reason: meta.Str(r[6]), Bytes: meta.Int(r[7]), Assets: meta.Int(r[8])}
-		if t.Days > 0 {
-			it.PurgeAt = it.DeletedAt + int64(t.Days)*86400
+		if t.DaysNow() > 0 {
+			it.PurgeAt = it.DeletedAt + int64(t.DaysNow())*86400
 		}
 		out = append(out, it)
 	}
@@ -258,10 +268,10 @@ func (t *Trash) Purge(ctx context.Context, id, actor string) error {
 
 // Sweep empties the items older than Days, up to limit of them. It returns how many.
 func (t *Trash) Sweep(ctx context.Context, limit int) (int, error) {
-	if t.Days <= 0 {
+	if t.DaysNow() <= 0 {
 		return 0, nil
 	}
-	rows, err := t.DB.Query(ctx, meta.S(`SELECT id FROM trash WHERE deleted_at <= ? ORDER BY deleted_at LIMIT ?`, t.now()-int64(t.Days)*86400, limit))
+	rows, err := t.DB.Query(ctx, meta.S(`SELECT id FROM trash WHERE deleted_at <= ? ORDER BY deleted_at LIMIT ?`, t.now()-int64(t.DaysNow())*86400, limit))
 	if err != nil {
 		return 0, err
 	}

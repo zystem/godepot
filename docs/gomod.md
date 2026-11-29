@@ -1,6 +1,6 @@
 # The format go
 
-Reference. The module proxy protocol of the `go` command (`GOPROXY`), for hosted, proxy and group repositories of the format `go`: every request, how a version is published, what is checked, what is cached for how long. How a proxy and a group behave in general (time to live, stale answers, pauses, claims) is in [proxy.md](proxy.md); this page says only what is particular to Go. The settings are in [settings-file.md](settings-file.md). Tested by `internal/proxytest` (a false module proxy) and `internal/gomod`, and run with the real `go` command by `tools/test/go-run.sh` ([testing.md](testing.md)).
+Reference. The module proxy protocol of the `go` command (`GOPROXY`), for hosted, proxy and group repositories of the format `go`: every request, how a version is published, what is checked, what is cached for how long. How a proxy and a group behave in general (time to live, stale answers, pauses, claims) is in [proxy.md](proxy.md); this page says only what is particular to Go. The settings are in [settings.md](settings.md). Tested by `internal/proxytest` (a false module proxy) and `internal/gomod`, and run with the real `go` command by `tools/test/go-run.sh` ([testing.md](testing.md)).
 
 A `go` repository is a `raw` repository whose paths are the paths of the protocol: the address of a file is `/repository/<repository>/<module>/@v/<version>.zip`. A module is the **name** that groups and claims work with.
 

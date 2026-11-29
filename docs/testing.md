@@ -114,7 +114,7 @@ group     ok       com.acme:internal is not found, and Maven Central was not ask
 
 ## Cleanup and the trash: the program on its own
 
-`tools/test/cleanup-run.sh` starts the program with a raw repository whose policy removes everything but `keep/**`, puts four files (one with the same bytes as a kept one), asks for the dry report, turns `enforce` on with a `SIGHUP`, and lets the program run the policy by itself. It then looks at the trash, restores one file with the API, empties the rest and waits for the bytes to leave the store. It needs the stand; it takes about two minutes (the policy runs every 60 seconds).
+Every script gives its settings to the running program with `tools/test/apply.sh`, one call of the API for each thing (it needs `jq`). `tools/test/cleanup-run.sh` starts the program with a raw repository whose policy removes everything but `keep/**`, puts four files (one with the same bytes as a kept one), asks for the dry report, turns `enforce` on through the API, and lets the program run the policy by itself. It then looks at the trash, restores one file with the API, empties the rest and waits for the bytes to leave the store. It needs the stand; it takes about two minutes (the policy runs every 60 seconds).
 
 ```
 dry       ok       the dry report names 3 files of 600000 bytes and says 500000 would be freed (f1's bytes are also kept as keep/dup-of-f1.bin)

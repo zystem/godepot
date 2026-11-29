@@ -16,17 +16,19 @@ trap 'kill "${pid:-}" 2>/dev/null; rm -rf "$work"' EXIT
 go build -o "$work/godepot" ./cmd/godepot || exit 1
 write_settings() { # $1: enforce
 cat >"$work/settings.json" <<EOT
-{"repositories": [{"name": "$repo", "format": "raw", "kind": "hosted", "cleanup": {"enforce": $1, "remove_older_days": 0, "keep": ["keep/**"]}}], "grants": []}
+{"repositories": [{"name": "$repo", "format": "raw", "kind": "hosted", "cleanup": {"enforce": $1, "remove_older_days": 0, "keep": ["keep/**"]}}], "grants": [], "server": {"cleanup_seconds": 60}}
 EOT
 }
 write_settings false
-export GODEPOT_CONFIG_FILE="$work/settings.json" GODEPOT_PORT=$port GODEPOT_METRICS_PORT=$mport GODEPOT_COLLECT_SECONDS=1 GODEPOT_CLEANUP_SECONDS=60 GODEPOT_GRACE_SECONDS=60 GODEPOT_TRASH_DAYS=7
+export GODEPOT_PORT=$port GODEPOT_METRICS_PORT=$mport GODEPOT_COLLECT_SECONDS=1 GODEPOT_GRACE_SECONDS=60
 acct="cleanrun-$RANDOM$RANDOM"
 "$work/godepot" migrate >/dev/null || { echo "cleanup-run: migrate failed" >&2; exit 1; }
 "$work/godepot" new-account "$acct" -admin >/dev/null 2>&1 || exit 1
 token="$("$work/godepot" new-token "$acct" -life 24h -repositories '*' -actions read,write,delete,admin 2>/dev/null)" || exit 1
 start() { "$work/godepot" serve >>"$work/serve.log" 2>&1 & pid=$!; for _ in $(seq 50); do curl -s -o /dev/null "http://127.0.0.1:$port/healthz" && break; sleep 0.2; done; }
 start
+apply() { tools/test/apply.sh "$work/godepot" "http://127.0.0.1:$port" "$work/settings.json" || exit 1; }
+apply
 report() { printf '%-9s %-8s %s\n' "$1" "$2" "$3"; [ "$2" = ok ] || fail=1; }
 H=(-H "Authorization: Bearer $token")
 api() { curl -s "${H[@]}" "$@"; }
@@ -46,8 +48,8 @@ PY
 if [ "$n" = 3 ] && [ "$bytes" = 600000 ] && [ "$freed" = 500000 ]; then report dry ok "the dry report names 3 files of 600000 bytes and says 500000 would be freed (f1's bytes are also kept as keep/dup-of-f1.bin)"; else report dry FAILED "n=$n bytes=$bytes freed=$freed"; fi
 [ "$(curl -s -o /dev/null -w '%{http_code}' "${H[@]}" "$base/repository/$repo/old/f1.bin")" = 200 ] || report dry FAILED "the dry report removed a file"
 before="$(live)"
-# Turn enforce on (SIGHUP re-reads the file) and let the program run the policy by itself.
-write_settings true; kill -HUP "$pid"; sleep 1
+# Turn enforce on and let the program run the policy by itself.
+write_settings true; apply
 for _ in $(seq 80); do last="$(api "$base/api/v1/repositories/$repo/cleanup?report=last")"; grep -q '"enforced":true' <<<"$last" && break; sleep 1; done
 gone=0; for i in 1 2 3; do [ "$(curl -s -o /dev/null -w '%{http_code}' "${H[@]}" "$base/repository/$repo/old/f$i.bin")" = 404 ] && gone=$((gone+1)); done
 kept="$(curl -s -o /dev/null -w '%{http_code}' "${H[@]}" "$base/repository/$repo/keep/k.bin")"

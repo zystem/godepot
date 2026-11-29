@@ -19,7 +19,7 @@ import (
 //   - login, password, oidc/token: no token; the password, or the signed token of a trusted issuer, is the credential.
 //   - whoami: any token.
 //   - tokens: a token whose scope has "admin" on every repository ("*") makes tokens for its own account and lists and revokes its own; an admin account does so for any account.
-//   - accounts, the audit log and the settings: an admin account whose token has that scope.
+//   - accounts, the audit log and the settings (config.go): an admin account whose token has that scope.
 //
 // A token never has more than its account has (the account's grants and the token's scope must both allow), so making a token with a wide scope gives nothing that the account lacks.
 func (s *Server) api(w http.ResponseWriter, r *http.Request) {
@@ -44,6 +44,13 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	parts := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, apiPrefix), "/"), "/")
+	if len(parts) == 2 && parts[0] == "ldap" && parts[1] == "ca" {
+		s.directoryCA(w, r, p)
+		return
+	}
+	if s.configure(w, r, p, parts) {
+		return
+	}
 	switch {
 	case len(parts) == 1 && parts[0] == "whoami" && r.Method == http.MethodGet:
 		reply(w, http.StatusOK, map[string]any{"account": p.Account, "admin": p.Admin, "token": p.Token, "scope": p.Scope})
@@ -53,8 +60,6 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		s.disable(w, r, p, parts[1], parts[2] == "disable")
 	case len(parts) == 3 && parts[0] == "accounts" && parts[2] == "password":
 		s.setPassword(w, r, p, parts[1])
-	case len(parts) == 2 && parts[0] == "ldap" && parts[1] == "ca":
-		s.directoryCA(w, r, p)
 	case parts[0] == "credentials":
 		s.credentials(w, r, p, strings.Join(parts[1:], "/"))
 	case len(parts) == 1 && parts[0] == "tokens":
@@ -63,11 +68,6 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		s.revoke(w, r, p, parts[1])
 	case len(parts) == 1 && parts[0] == "audit" && r.Method == http.MethodGet:
 		s.auditList(w, r, p)
-	case len(parts) == 1 && parts[0] == "repositories" && r.Method == http.MethodGet:
-		if !s.admin(w, r, p, "settings.read") {
-			return
-		}
-		reply(w, http.StatusOK, s.Settings.Load())
 	case len(parts) == 3 && parts[0] == "repositories" && parts[2] == "forget" && r.Method == http.MethodPost:
 		s.forget(w, r, p, parts[1])
 	case len(parts) == 3 && parts[0] == "repositories" && parts[2] == "cleanup" && (r.Method == http.MethodGet || r.Method == http.MethodPost):

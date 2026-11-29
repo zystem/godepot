@@ -45,12 +45,13 @@ cat >"$work/settings.json" <<EOT
              {"name": "github", "url": "$github", "audience": "godepot"}],
  "trusts": [{"issuer": "local", "account": "$acct", "claims": {"repository": "corp/app", "ref": "refs/heads/main"}, "paths": ["releases/**"]}]}
 EOT
-export GODEPOT_CONFIG_FILE="$work/settings.json" GODEPOT_PORT=$port GODEPOT_METRICS_PORT=$mport
+export GODEPOT_PORT=$port GODEPOT_METRICS_PORT=$mport
 "$work/godepot" migrate >/dev/null || exit 1
 "$work/godepot" new-account "$acct" -robot >/dev/null 2>&1 || exit 1
 "$work/godepot" serve >"$work/serve.log" 2>&1 &
 pid=$!
 for _ in $(seq 50); do curl -s -o /dev/null "http://127.0.0.1:$port/healthz" && curl -s -o /dev/null "$issuer/keys" && break; sleep 0.2; done
+tools/test/apply.sh "$work/godepot" "http://127.0.0.1:$port" "$work/settings.json" || exit 1
 report() { printf '%-9s %-8s %s\n' "$1" "$2" "$3"; [ "$2" = ok ] || [ "$2" = skipped ] || fail=1; }
 base="http://127.0.0.1:$port"
 code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }

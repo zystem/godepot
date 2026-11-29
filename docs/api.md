@@ -46,7 +46,9 @@ All of `/api/v1/` needs a token (`401` without), except `login`, `password` and 
 | `POST /api/v1/trash/<id>/restore` | admin | put the item back whole, with the same ids. `409` when something has been written at one of its paths since; `404` when it is gone |
 | `DELETE /api/v1/trash/<id>` | admin | empty the item now: its bytes are let go and are collected after the grace time. `204` |
 | `GET /api/v1/audit` (`?action=`, `?actor=`, `?limit=` up to 1000, `?before=<id>`) | admin | the audit log, newest first; `next` is the id to pass as `before` for the next page |
-| `GET /api/v1/repositories` | admin | the settings file as the program has it |
+| `GET /api/v1/settings` | admin | every setting at once ([settings.md](settings.md)) |
+| `GET /api/v1/repositories`, `/api/v1/rights`, `/api/v1/issuers`, `/api/v1/trusts` | admin | the list: `{"items": [...]}` |
+| `GET`, `PUT`, `DELETE /api/v1/repositories/<name>`, `/api/v1/issuers/<name>`, `/api/v1/trusts/<name>`, `/api/v1/ldap`, `/api/v1/accounts/<name>/rights`, `/api/v1/groups/<name>/rights`; `GET`, `PUT`, `DELETE /api/v1/server` | admin | read, write whole, or remove one setting ([settings.md](settings.md)). `PUT` answers `200` with what was written, `DELETE` `204`; `400` for settings that would not be right, `404`, `409` when something needs what would be removed, `503` |
 | `PUT /api/v1/ldap/ca` (the body is PEM text, not JSON) | admin | trust these certificates for the directory, in place of those given before: a `ca.crt`, or a self-signed `server.crt`; the name is not checked when the server shows exactly one of them ([ldap.md](ldap.md)). `200` with `{"certificates": [{"subject", "issuer", "sha256", "not_before", "not_after"}]}`. `400` for anything but certificates (a private key above all), an ended one, or more than 64 KiB |
 | `GET /api/v1/ldap/ca` | admin | `{"certificates": [...], "pem", "set_by", "set_at"}`; only `{"certificates": []}` when none was given |
 | `DELETE /api/v1/ldap/ca` | admin | forget them, `204` |

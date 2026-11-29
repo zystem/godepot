@@ -8,11 +8,11 @@ Reference. Every request of the OCI door as it is in this release (run 2026-11-2
 http://HOST:PORT/v2/<repository>/<image>/<what>
 ```
 
-- The **name** of an image is `<repository>/<image>`. The first part is a repository of the [settings file](settings-file.md) with `"format": "oci"`; the rest is the image and may have several parts (`team/app/base`). All repositories share one port and one host name (spec F1): there is no port and no host name per repository.
+- The **name** of an image is `<repository>/<image>`. The first part is a repository of the [settings](settings.md) with `"format": "oci"`; the rest is the image and may have several parts (`team/app/base`). All repositories share one port and one host name (spec F1): there is no port and no host name per repository.
 - A part of a name is lower-case letters and digits, separated by `.`, `_`, `__` or runs of `-`. The whole name is at most 255 bytes. A name with no image (`/v2/reg/tags/list`) is `400 NAME_INVALID`. A first part that is no repository of the format oci is `404 NAME_UNKNOWN`.
 - `<what>` is one of the requests below. The words `blobs`, `manifests`, `tags` and `referrers` are looked for from the right, so an image may be called `tags`.
 - A **digest** is `sha256:` and 64 lower-case hex digits. Other algorithms are refused (`400 DIGEST_INVALID`). A **tag** is up to 128 of `a-z A-Z 0-9 _ . -`, not beginning with `.` or `-`.
-- The **path** that a grant matches ([settings-file.md](settings-file.md)) is the image (`team/app`), without the repository.
+- The **path** that a grant matches ([settings.md](settings.md)) is the image (`team/app`), without the repository.
 
 ## Who is let in
 
@@ -77,11 +77,11 @@ Every write and delete is a line of the audit log, in the transaction of the cha
 
 ## Downloads at once
 
-The blobs being sent at once are limited by `GODEPOT_MAX_DOWNLOADS` (64 by default; every download holds about 10 MiB of blobgate's memory, [step0-probes.md](step0-probes.md)). A download over the limit waits up to 5 seconds, then gets `503` with `Retry-After: 5`. A client that takes less than `GODEPOT_MIN_DOWNLOAD_RATE` bytes a second (8192 by default; 0 for no least) is ended: each write must be taken within ten seconds plus the time its size takes at that speed. The limit is shared with the format `raw`.
+The blobs being sent at once are limited by `max_downloads` (64 by default; every download holds about 10 MiB of blobgate's memory, [step0-probes.md](step0-probes.md)). A download over the limit waits up to 5 seconds, then gets `503` with `Retry-After: 5`. A client that takes less than `min_download_rate` bytes a second (8192 by default; 0 for no least) is ended: each write must be taken within ten seconds plus the time its size takes at that speed. The limit is shared with the format `raw`.
 
 ## Proxy and group
 
-An `oci` repository may be a `proxy` (a copy, on demand, of another registry: Docker Hub, GitHub's, your own) or a `group` (hosted and proxy repositories under one name). Pulling `docker pull HOST/<proxy>/library/alpine:3.20` fetches from the upstream on the first ask and serves from the cache after. What each does, with its defaults, is in [proxy.md](proxy.md); the settings are in [settings-file.md](settings-file.md). A group answers a request for an image from one member (the first that has it), a push to a group goes to its `write_to`, and the `Location` of an upload names the group. A proxy is read-only: a push to it is `405` `UNSUPPORTED`.
+An `oci` repository may be a `proxy` (a copy, on demand, of another registry: Docker Hub, GitHub's, your own) or a `group` (hosted and proxy repositories under one name). Pulling `docker pull HOST/<proxy>/library/alpine:3.20` fetches from the upstream on the first ask and serves from the cache after. What each does, with its defaults, is in [proxy.md](proxy.md); the settings are in [settings.md](settings.md). A group answers a request for an image from one member (the first that has it), a push to a group goes to its `write_to`, and the `Location` of an upload names the group. A proxy is read-only: a push to it is `405` `UNSUPPORTED`.
 
 ## Not done
 

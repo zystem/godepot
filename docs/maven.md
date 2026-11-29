@@ -1,6 +1,6 @@
 # The format maven
 
-Reference. The layout of a Maven 2 repository, as `mvn`, Gradle, sbt and Ivy read and write it, for hosted, proxy and group repositories of the format `maven`: artifacts, poms and signatures, `maven-metadata.xml`, the checksum files, snapshots, and what a proxy and a group do. How a proxy and a group behave in general (time to live, stale answers, pauses, claims) is in [proxy.md](proxy.md); the words of the settings file are in [settings-file.md](settings-file.md).
+Reference. The layout of a Maven 2 repository, as `mvn`, Gradle, sbt and Ivy read and write it, for hosted, proxy and group repositories of the format `maven`: artifacts, poms and signatures, `maven-metadata.xml`, the checksum files, snapshots, and what a proxy and a group do. How a proxy and a group behave in general (time to live, stale answers, pauses, claims) is in [proxy.md](proxy.md); the words of the settings are in [settings.md](settings.md).
 
 Like [gomod.md](gomod.md), [pypi.md](pypi.md) and [npm.md](npm.md) this format is built on `raw`: a file is a file of the repository at its Maven path, and the **artifact** (its group directories and its id, `com/acme/app`) is the name that claims and groups work with. So a group claims a whole group id with a prefix: `claims: ["com/acme/"]`.
 

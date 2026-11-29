@@ -2,10 +2,9 @@
 # The proof of the login at a directory (step 8 of the plan, A1, A4), run against the program and a real directory of yours. It changes nothing in the directory. It needs the stand of blobgate-stand.sh,
 # curl and python3, and these variables (the names of the users and groups are those of your directory):
 #   L_URL        ldaps://dc.example.com:636, or ldap://dc.example.com:389 (then StartTLS is used)
-#   L_CA         the certificate to trust (PEM): that of the authority (ca.crt) or the server's own (server.crt)
-#   L_CA_BY_API  1: the certificate is not named in the settings but given to the program with PUT /api/v1/ldap/ca (it is removed at the end)
+#   L_CA         the certificate to trust (PEM): that of the authority (ca.crt) or the server's own (server.crt); given with PUT /api/v1/ldap/ca and removed at the end
 #   L_SERVER_NAME  a name the certificate must have (optional; with a ca.crt it is needed when the URL has a name or address the certificate lacks)
-#   L_BIND_PW_BY_FILE=1: the program is given that password in a file (L_BIND_PW_FILE), not in its environment
+#   L_BIND_PW_BY_FILE=1: the program is given that password in a file (GODEPOT_CRED_LDAP_FILE), not in its environment
 #   L_BIND_DN    the service account                  L_BIND_PW      its password
 #   L_USER_BASE, L_USER_FILTER (with {user}; it must not take disabled people), L_GROUP_BASE, L_GROUP_FILTER (optional)
 #   L_USER, L_PW     a person and their password      L_GROUP        a group the person is in (directly, or through others when the filter follows them)
@@ -27,9 +26,8 @@ repo="files-$RANDOM$RANDOM"
 python3 - "$repo" >"$work/settings.json" <<'PY'
 import json, os, sys
 e, repo = os.environ.get, sys.argv[1]
-ldap = {"url": e("L_URL"), "bind_dn": e("L_BIND_DN"), "password_env": "L_BIND_PW", "user_base": e("L_USER_BASE"),
+ldap = {"url": e("L_URL"), "bind_dn": e("L_BIND_DN"), "password_env": "GODEPOT_CRED_LDAP", "user_base": e("L_USER_BASE"),
         "user_filter": e("L_USER_FILTER"), "group_base": e("L_GROUP_BASE"), "refresh": "2s"}
-if e("L_CA_BY_API") != "1": ldap["ca_file"] = os.path.abspath(e("L_CA"))
 if e("L_URL").startswith("ldap://"): ldap["start_tls"] = True
 if e("L_SERVER_NAME"): ldap["server_name"] = e("L_SERVER_NAME")
 if e("L_GROUP_FILTER"): ldap["group_filter"] = e("L_GROUP_FILTER")
@@ -39,16 +37,18 @@ print(json.dumps({"repositories": [{"name": repo, "format": "raw", "kind": "host
 PY
 if [ "${L_BIND_PW_BY_FILE:-}" = 1 ]; then
   (umask 077; printf '%s\n' "$L_BIND_PW" >"$work/bind-password")
-  secret=(env -u L_BIND_PW "L_BIND_PW_FILE=$work/bind-password")
+  secret=(env -u L_BIND_PW -u GODEPOT_CRED_LDAP "GODEPOT_CRED_LDAP_FILE=$work/bind-password")
 else
+  export GODEPOT_CRED_LDAP="$L_BIND_PW" # in the environment, never in the arguments of a command
   secret=(env)
 fi
-export GODEPOT_CONFIG_FILE="$work/settings.json" GODEPOT_PORT=$port GODEPOT_METRICS_PORT=$mport
+export GODEPOT_PORT=$port GODEPOT_METRICS_PORT=$mport
 "$work/godepot" validate >"$work/validate.log" 2>&1 || { cat "$work/validate.log"; exit 1; }
 "$work/godepot" migrate >/dev/null || exit 1
 "${secret[@]}" "$work/godepot" serve >"$work/serve.log" 2>&1 &
 pid=$!
 for _ in $(seq 50); do curl -s -o /dev/null "http://127.0.0.1:$port/healthz" && break; sleep 0.2; done
+tools/test/apply.sh "$work/godepot" "http://127.0.0.1:$port" "$work/settings.json" || exit 1
 report() { printf '%-9s %-8s %s\n' "$1" "$2" "$3"; [ "$2" = ok ] || fail=1; }
 why() { grep -o '"detail":"[^"]*"' "$work/serve.log" | tail -2 | tr '\n' ' '; }
 base="http://127.0.0.1:$port"
@@ -61,19 +61,17 @@ lcode() { body "$1" "$2" | code -X POST --data-binary @- "$base/api/v1/login"; }
 as() { printf 'user = "%s:%s"\n' "$1" "$(printf '%s' "$2" | sed 's/[\\"]/\\&/g')"; }
 echo data >"$work/f"
 
-if [ "${L_CA_BY_API:-}" = 1 ]; then
-  admin_name="ldaprun-$RANDOM$RANDOM"
-  "$work/godepot" new-account "$admin_name" -admin >/dev/null || exit 1
-  at="$("$work/godepot" new-token "$admin_name" -life 1h -repositories '*' -actions admin 2>/dev/null)"
-  # the token goes to curl through its configuration, not through its arguments
-  adm() { printf 'header = "Authorization: Bearer %s"\n' "$at" | curl -s -K - "$@"; }
-  adm -o /dev/null -X DELETE "$base/api/v1/ldap/ca"
-  before="$(lcode "$L_USER" "$L_PW")"
-  put="$(adm -o "$work/ca.json" -w '%{http_code}' -X PUT --data-binary @"$L_CA" "$base/api/v1/ldap/ca")"
-  want="$(openssl x509 -in "$L_CA" -noout -fingerprint -sha256 | sed 's/.*=//; s/://g' | tr 'A-F' 'a-f')"
-  if [ "$before" = 503 ] && [ "$put" = 200 ] && grep -qF "$want" "$work/ca.json"; then report trust ok "without the certificate a login is 503; PUT /api/v1/ldap/ca takes it (200) and answers with the SHA-256 that openssl shows"; else report trust FAILED "before=$before put=$put $(head -c 300 "$work/ca.json") $(why)"; fi
-  trap 'adm -o /dev/null -X DELETE "$base/api/v1/ldap/ca"; kill "${pid:-}" 2>/dev/null; rm -rf "$work"' EXIT
-fi
+admin_name="ldaprun-$RANDOM$RANDOM"
+"$work/godepot" new-account "$admin_name" -admin >/dev/null 2>&1 || exit 1
+at="$("$work/godepot" new-token "$admin_name" -life 1h -repositories '*' -actions admin 2>/dev/null)"
+# the token goes to curl through its configuration, not through its arguments
+adm() { printf 'header = "Authorization: Bearer %s"\n' "$at" | curl -s -K - "$@"; }
+adm -o /dev/null -X DELETE "$base/api/v1/ldap/ca"
+before="$(lcode "$L_USER" "$L_PW")"
+put="$(adm -o "$work/ca.json" -w '%{http_code}' -X PUT --data-binary @"$L_CA" "$base/api/v1/ldap/ca")"
+want="$(openssl x509 -in "$L_CA" -noout -fingerprint -sha256 | sed 's/.*=//; s/://g' | tr 'A-F' 'a-f')"
+if [ "$before" = 503 ] && [ "$put" = 200 ] && grep -qF "$want" "$work/ca.json"; then report trust ok "without the certificate a login is 503; PUT /api/v1/ldap/ca takes it (200) and answers with the SHA-256 that openssl shows"; else report trust FAILED "before=$before put=$put $(head -c 300 "$work/ca.json") $(why)"; fi
+trap 'adm -o /dev/null -X DELETE "$base/api/v1/ldap/ca"; kill "${pid:-}" 2>/dev/null; rm -rf "$work"' EXIT
 
 tok="$(login "$L_USER" "$L_PW" | field token)"
 who="$(curl -s -H "Authorization: Bearer $tok" "$base/api/v1/whoami")"

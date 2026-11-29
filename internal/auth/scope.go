@@ -34,7 +34,7 @@ func wildcards(p string) int {
 
 var actions = map[string]bool{Read: true, Write: true, Delete: true, Promote: true, Admin: true}
 
-// Grant allows some actions on the paths of some repositories. It is the form of a token's scope and of the grants in the settings file.
+// Grant allows some actions on the paths of some repositories. It is the form of a token's scope and of the rights of the settings.
 // A pattern has two wildcards: "*" is any run of characters but "/", "**" is any run of characters. Paths empty means every path.
 type Grant struct {
 	Repositories []string `json:"repositories"`

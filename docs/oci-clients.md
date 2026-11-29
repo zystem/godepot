@@ -4,7 +4,7 @@ How-to. Push and pull with `helm`, `oras`, `crane`, `skopeo`, `cosign`, `docker`
 
 ## Before any client
 
-You need a repository of the format `oci` in the settings file, an account, and a token ([settings-file.md](settings-file.md), [access.md](access.md)). With `reg` as the repository, `HOST` as the address of godepot, and a token in `$T`:
+You need a repository of the format `oci` in the settings, an account, and a token ([settings.md](settings.md), [access.md](access.md)). With `reg` as the repository, `HOST` as the address of godepot, and a token in `$T`:
 
 ```json
 {"repositories": [{"name": "reg", "format": "oci", "kind": "hosted"}], "grants": []}

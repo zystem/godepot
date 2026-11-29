@@ -264,6 +264,19 @@ var steps = [][]string{
 			set_at INTEGER NOT NULL
 		) WITHOUT ROWID`,
 	},
+	// 10: the settings (internal/settings, docs/spec.md, O1): one row for each thing, and one number that every change raises, so that a replica knows that its copy is old.
+	10: {
+		`CREATE TABLE config (
+			kind TEXT NOT NULL,
+			name TEXT NOT NULL,
+			body TEXT NOT NULL,
+			set_by TEXT NOT NULL,
+			set_at INTEGER NOT NULL,
+			PRIMARY KEY (kind, name)
+		) WITHOUT ROWID`,
+		`CREATE TABLE config_rev (id INTEGER PRIMARY KEY CHECK (id = 1), rev INTEGER NOT NULL)`,
+		`INSERT INTO config_rev (id, rev) VALUES (1, 0)`,
+	},
 }
 
 // Version is the number of the schema this program writes.

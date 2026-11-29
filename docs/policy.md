@@ -1,6 +1,6 @@
 # Cooldown and block lists of a proxy
 
-Reference. What a proxy repository holds back before it serves a version (P6, P7 of [spec.md](spec.md)): a **cooldown**, an **allow list** that lifts it, and a **block list**. The words are `cooldown`, `allow` and `block` of the `upstream` of a proxy ([settings-file.md](settings-file.md)); how a proxy works in general is in [proxy.md](proxy.md). Tested by `internal/policy` and `internal/proxytest`, and with the real clients by `tools/test/policy-run.sh` ([testing.md](testing.md)).
+Reference. What a proxy repository holds back before it serves a version (P6, P7 of [spec.md](spec.md)): a **cooldown**, an **allow list** that lifts it, and a **block list**. The words are `cooldown`, `allow` and `block` of the `upstream` of a proxy ([settings.md](settings.md)); how a proxy works in general is in [proxy.md](proxy.md). Tested by `internal/policy` and `internal/proxytest`, and with the real clients by `tools/test/policy-run.sh` ([testing.md](testing.md)).
 
 ```json
 {"name": "npmjs", "format": "npm", "kind": "proxy",

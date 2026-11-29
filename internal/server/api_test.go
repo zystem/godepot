@@ -89,7 +89,7 @@ func TestAPIAccountsAndTokens(t *testing.T) {
 	r.want(404, "POST", "/api/v1/accounts/nobody/disable", a, "")
 
 	// the settings can be read by API
-	_, b = r.want(200, "GET", "/api/v1/repositories", a, "")
+	_, b = r.want(200, "GET", "/api/v1/settings", a, "")
 	if !strings.Contains(string(b), `"files"`) || !strings.Contains(string(b), `"ci-build"`) {
 		t.Fatalf("%s", b)
 	}

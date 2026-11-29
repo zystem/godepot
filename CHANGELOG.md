@@ -5,10 +5,12 @@ All notable changes. The form is that of [Keep a Changelog](https://keepachangel
 ## [Unreleased]
 
 ### Changed
-* **`serve` and `validate` need `GODEPOT_SEAL_KEY_FILE`**: the file of the key that passwords in the database are sealed with, made at the first start. Keep it on a disk that lasts and keep a copy ([docs/secrets.md](docs/secrets.md)). The schema is 9.
-
+* **The settings file is gone.** Repositories, rights, issuers, trusts, the directory and the limits of the server are kept in the database and set through the API ([docs/settings.md](docs/settings.md)). `GODEPOT_CONFIG_FILE`, `GODEPOT_TOKEN_MAX_DAYS`, `GODEPOT_MAX_DOWNLOADS`, `GODEPOT_MIN_DOWNLOAD_RATE`, `GODEPOT_TRASH_DAYS` and `GODEPOT_CLEANUP_SECONDS` are no longer read. There is no import of an old file. The schema is 10.
+* `password_env` and `token_env` take only names that begin with `GODEPOT_CRED_`; `ca_file` of the directory is not taken (give the certificates with the API).
+* `GET /api/v1/repositories` answers a list of repositories; `GET /api/v1/settings` answers everything.
+* **`serve` and `validate` need `GODEPOT_SEAL_KEY_FILE`**: the file of the key that passwords in the database are sealed with, made at the first start. Keep it on a disk that lasts and keep a copy ([docs/secrets.md](docs/secrets.md)).
 ### Added
-* The plan: all settings in the database, set up from web pages, later a Terraform provider; not built yet ([docs/plan.md](docs/plan.md)).
+* The plan: web pages that set the server up, later a Terraform provider; not built yet ([docs/plan.md](docs/plan.md)).
 * HTTPS on the port of godepot, when `GODEPOT_TLS_CERT_FILE` and `GODEPOT_TLS_KEY_FILE` are given; changed files are taken with no restart. Without them the port is plain HTTP as before, and `serve` logs a warning ([docs/tls.md](docs/tls.md)).
 * The passwords of upstreams and of the directory can be given with the API (`PUT /api/v1/credentials/...`) and are kept sealed in the database; `godepot reseal` moves them to another key, `godepot reset-seal-key` gets back to work when the key is lost ([docs/secrets.md](docs/secrets.md)).
 * The passwords and tokens that `password_env` and `token_env` name (upstreams, the directory) may be in a file, `NAME_FILE`; a new one in the file is used with no restart ([docs/configuration.md](docs/configuration.md)).

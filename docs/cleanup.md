@@ -1,6 +1,6 @@
 # Cleanup and the trash
 
-Reference. What a cleanup policy removes, how it decides, what it reports, and where what is removed goes. The words of the settings file are in [settings-file.md](settings-file.md), the calls in [api.md](api.md), the two settings of the program in [configuration.md](configuration.md). The requirements are C1 to C4 of [spec.md](spec.md). Tested by `internal/proxytest` (`cleanup_test.go`) with a real rqlite and blobgate; [testing.md](testing.md) says what was run.
+Reference. What a cleanup policy removes, how it decides, what it reports, and where what is removed goes. The words of the settings are in [settings.md](settings.md), the calls in [api.md](api.md), the two settings of the program in [configuration.md](configuration.md). The requirements are C1 to C4 of [spec.md](spec.md). Tested by `internal/proxytest` (`cleanup_test.go`) with a real rqlite and blobgate; [testing.md](testing.md) says what was run.
 
 Built for the formats `raw`, `go`, `pypi`, `npm` and `maven`, hosted and proxy repositories. **Not built:** the format `oci` (its tags, manifests and links are other tables: a policy for it is refused), `last read` of an OCI blob, and a policy on a group (clean the members).
 
@@ -33,7 +33,7 @@ With `remove_older_days` not set the policy removes **nothing**, and its report 
 
 ## The report
 
-`GET /api/v1/repositories/<name>/cleanup` makes the report now and changes nothing. The same report is made, and kept as "the last", every time the policy runs (every `GODEPOT_CLEANUP_SECONDS` on the replica that leads, or `POST` on the same address):
+`GET /api/v1/repositories/<name>/cleanup` makes the report now and changes nothing. The same report is made, and kept as "the last", every time the policy runs (every `cleanup_seconds` on the replica that leads, or `POST` on the same address):
 
 ```json
 {"repository": "mvn", "enforced": false,

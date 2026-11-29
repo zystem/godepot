@@ -1,31 +1,24 @@
 # Put Docker Hub and your own images behind one address
 
-How-to. One task: make `images/...` serve both what you push and what Docker Hub has, so that a build needs one address; and keep an image of yours from ever being taken from the public registry by a name clash. The commands were run on 2026-11-20 against godepot at `127.0.0.1:18390` with the stand of [testing.md](testing.md) (a real rqlite and a real blobgate 0.6.1) and the real Docker Hub, with `crane` 0.20.6; the output is what they printed, with the lines cut where it says so. What each setting does is in [proxy.md](proxy.md) and [settings-file.md](settings-file.md); how a client logs in is in [oci-clients.md](oci-clients.md).
+How-to. One task: make `images/...` serve both what you push and what Docker Hub has, so that a build needs one address; and keep an image of yours from ever being taken from the public registry by a name clash. The settings commands were run on 2026-11-29; the others were run on 2026-11-20 against godepot at `127.0.0.1:18390` with the stand of [testing.md](testing.md) (a real rqlite and a real blobgate 0.6.1) and the real Docker Hub, with `crane` 0.20.6; the output is what they printed, with the lines cut where it says so. What each setting does is in [proxy.md](proxy.md) and [settings.md](settings.md); how a client logs in is in [oci-clients.md](oci-clients.md).
 
 ## 1. The settings
 
 Three repositories of the format `oci`: `mine` (yours), `hub` (a proxy of Docker Hub) and `images`, a group of the two. A push to `images` goes to `mine`; a name that begins with `corp/` is yours and is never asked of Docker Hub.
 
-```json
-{
-  "repositories": [
-    {"name": "mine", "format": "oci", "kind": "hosted"},
-    {"name": "hub", "format": "oci", "kind": "proxy", "upstream": {"url": "https://registry-1.docker.io"}},
-    {"name": "images", "format": "oci", "kind": "group", "members": ["mine", "hub"], "write_to": "mine", "claims": ["corp/"]}
-  ],
-  "grants": []
-}
-```
+With an admin's token in `$ADMIN` ([settings.md](settings.md)), the members before the group:
 
 ```bash
-godepot validate
+put() { curl -s -w '\n' -X PUT -H "Authorization: Bearer $ADMIN" "localhost:18100/api/v1/repositories/$1" -d "$2"; }
+put mine '{"format": "oci", "kind": "hosted"}'
+put hub '{"format": "oci", "kind": "proxy", "upstream": {"url": "https://registry-1.docker.io"}}'
+put images '{"format": "oci", "kind": "group", "members": ["mine", "hub"], "write_to": "mine", "claims": ["corp/"]}'
 ```
 
 ```
-settings: ok
-settings file: ok (3 repositories, 0 grants)
-database: ok
-store: ok
+{"name":"mine","format":"oci","kind":"hosted"}
+{"name":"hub","format":"oci","kind":"proxy","upstream":{"url":"https://registry-1.docker.io"}}
+{"name":"images","format":"oci","kind":"group","members":["mine","hub"],"write_to":"mine","claims":["corp/"]}
 ```
 
 Make an account and a token that may read and write (and `admin`, for the last step), and log the client in as in [oci-clients.md](oci-clients.md). The address of a Docker Hub image is `HOST/images/library/alpine`: `images` is the group, and the rest is the name on Docker Hub (its official images are under `library/`).
@@ -123,7 +116,7 @@ curl -s -X POST -H "Authorization: Bearer $T" http://127.0.0.1:18390/api/v1/repo
 
 ## Credentials for a private upstream
 
-For an upstream that needs a user and a password, name the user; the password is never in the settings file:
+For an upstream that needs a user and a password, name the user; the password is never in the settings:
 
 ```json
 {"name": "hub", "format": "oci", "kind": "proxy", "upstream": {"url": "https://registry-1.docker.io", "username": "mybot", "token_hosts": ["auth.docker.io"]}}
@@ -139,6 +132,6 @@ curl -s -o /dev/null -w '%{http_code}\n' -X PUT -H "Authorization: Bearer $TOKEN
 204
 ```
 
-Or add `"password_env": "HUB_PASSWORD"` and give godepot `HUB_PASSWORD`, or `HUB_PASSWORD_FILE` with the path of a file that holds it. Either way a new password needs no restart. Run on 2026-11-28 against a local server that asks for basic authentication, with a raw proxy, both ways.
+Or add `"password_env": "GODEPOT_CRED_HUB"` to the upstream and give godepot `GODEPOT_CRED_HUB`, or `GODEPOT_CRED_HUB_FILE` with the path of a file that holds it. Either way a new password needs no restart. Run on 2026-11-28 against a local server that asks for basic authentication, with a raw proxy, both ways.
 
 `token_hosts` lets the credentials go to the token service of Docker Hub, which is on another host; without it the service is asked for an anonymous token. **Not run** with a real account: the examples above are anonymous. What was run is a false registry with a token service ([proxy.md](proxy.md)).
