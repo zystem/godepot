@@ -24,6 +24,8 @@ type Config struct {
 	CollectEvery time.Duration
 	CollectBatch int
 	LeaseTTL     time.Duration
+	// UsersFile is the users file (docs/users-file.md); "" is none.
+	UsersFile string
 	// SealKeyFile is the file with the key that the secrets of the database are sealed with; serve and validate need it.
 	SealKeyFile string
 	// TLSCertFile and TLSKeyFile are the certificate and the key that the port is served with over HTTPS; both empty is plain HTTP.
@@ -56,6 +58,7 @@ func loadConfig(env func(string) string) (*Config, error) {
 	c.BlobgateURL = env("GODEPOT_BLOBGATE_URL")
 	c.Tenant = env("GODEPOT_BLOBGATE_TENANT")
 	c.SealKeyFile = env("GODEPOT_SEAL_KEY_FILE")
+	c.UsersFile = env("GODEPOT_USERS_FILE")
 	c.TLSCertFile, c.TLSKeyFile = env("GODEPOT_TLS_CERT_FILE"), env("GODEPOT_TLS_KEY_FILE")
 	if (c.TLSCertFile == "") != (c.TLSKeyFile == "") {
 		add(errors.New("GODEPOT_TLS_CERT_FILE and GODEPOT_TLS_KEY_FILE go together: give both for HTTPS, neither for plain HTTP"))

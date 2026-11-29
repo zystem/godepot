@@ -179,6 +179,9 @@ func (s *Server) disable(w http.ResponseWriter, r *http.Request, p *auth.Princip
 	if !s.admin(w, r, p, action) {
 		return
 	}
+	if s.fromFile(w, r, name) {
+		return
+	}
 	if err := s.Auth.SetDisabled(r.Context(), name, off); err != nil {
 		if errors.Is(err, auth.ErrNoAccount) {
 			fail(w, http.StatusNotFound, err.Error())
@@ -189,6 +192,15 @@ func (s *Server) disable(w http.ResponseWriter, r *http.Request, p *auth.Princip
 	}
 	s.Audit.Record(r.Context(), s.event(r, p, action, audit.OK, name))
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// fromFile refuses a change of an account that the users file made.
+func (s *Server) fromFile(w http.ResponseWriter, r *http.Request, name string) bool {
+	if a, err := s.Auth.Account(r.Context(), name); err == nil && a.Source == auth.SourceFile {
+		fail(w, http.StatusConflict, "this account is in the users file: change it there")
+		return true
+	}
+	return false
 }
 
 // mayMakeTokens says whether the token may make, list and revoke tokens of its own account.

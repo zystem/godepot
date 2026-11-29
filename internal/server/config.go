@@ -39,6 +39,7 @@ func (s *Server) Reload(ctx context.Context) error {
 	if err := set.Check(); err != nil {
 		return errors.Join(errors.New("the stored settings are not right; the ones in use stay"), err)
 	}
+	set = set.With(s.users.Load())
 	s.Settings.Store(set)
 	s.loaded.rev, s.loaded.any = rev, true
 	if s.Applied != nil {
@@ -46,6 +47,17 @@ func (s *Server) Reload(ctx context.Context) error {
 	}
 	return nil
 }
+
+// SetUsers takes the users file into use: its rights are in the settings from the next Reload on, which this makes read again.
+func (s *Server) SetUsers(u *settings.Users) {
+	s.loaded.mu.Lock()
+	defer s.loaded.mu.Unlock()
+	s.users.Store(u)
+	s.loaded.any = false
+}
+
+// Users is the users file in use; nil when there is none.
+func (s *Server) Users() *settings.Users { return s.users.Load() }
 
 // kinds of the addresses: the word of the address, the kind of the store.
 var plural = map[string]string{"repositories": settings.KindRepository, "issuers": settings.KindIssuer, "trusts": settings.KindTrust}
@@ -110,6 +122,10 @@ func (s *Server) configure(w http.ResponseWriter, r *http.Request, p *auth.Princ
 		fail(w, http.StatusNotFound, "the settings cannot be changed here")
 		return true
 	}
+	if kind == settings.KindRights && s.users.Load().Has(name) {
+		fail(w, http.StatusConflict, "the rights of this one are in the users file: change them there")
+		return true
+	}
 	s.write(w, r, p, kind, name)
 	return true
 }
@@ -117,6 +133,7 @@ func (s *Server) configure(w http.ResponseWriter, r *http.Request, p *auth.Princ
 type rights struct {
 	Account string       `json:"account,omitempty"`
 	Group   string       `json:"group,omitempty"`
+	Source  string       `json:"source,omitempty"`
 	Rights  []auth.Grant `json:"rights"`
 }
 
@@ -136,7 +153,7 @@ func listSettings(w http.ResponseWriter, set *settings.Settings, what string) {
 		out := []*rights{}
 		for _, g := range set.Grants { // sorted by subject
 			if n := len(out); n == 0 || out[n-1].Account != g.Account || out[n-1].Group != g.Group {
-				out = append(out, &rights{Account: g.Account, Group: g.Group})
+				out = append(out, &rights{Account: g.Account, Group: g.Group, Source: g.Source})
 			}
 			out[len(out)-1].Rights = append(out[len(out)-1].Rights, g.Grant)
 		}
@@ -204,7 +221,7 @@ func read(w http.ResponseWriter, r *http.Request, kind, name string) (any, bool)
 		if !readJSON(w, r, &v) {
 			return nil, false
 		}
-		if len(v.Rights) == 0 || v.Account != "" || v.Group != "" {
+		if len(v.Rights) == 0 || v.Account != "" || v.Group != "" || v.Source != "" {
 			fail(w, http.StatusBadRequest, `the body is {"rights": [...]} with at least one; to take every right away, DELETE`)
 			return nil, false
 		}

@@ -196,6 +196,8 @@ func (r *Repo) Overwrites(path string) bool {
 type Rule struct {
 	Account string `json:"account,omitempty"`
 	Group   string `json:"group,omitempty"`
+	// Source is "file" for a right of the users file, which no call changes.
+	Source string `json:"source,omitempty"`
 	auth.Grant
 }
 

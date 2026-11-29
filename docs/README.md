@@ -11,6 +11,7 @@ Each page is of one kind: **tutorial** (one path that works), **how-to** (one ta
 | [secrets.md](secrets.md) | how-to | the passwords of upstreams and the directory, and the seal key: give, move, lose |
 | [tls.md](tls.md) | how-to | serve HTTPS, or not |
 | [configuration.md](configuration.md) | reference | settings, commands, exit codes |
+| [users-file.md](users-file.md) | reference | accounts, password hashes and rights in a YAML file |
 | [settings.md](settings.md) | reference | repositories, grants, trusts, the directory |
 | [api.md](api.md) | reference | the API and the audit log |
 | [metrics.md](metrics.md) | reference | the metrics |

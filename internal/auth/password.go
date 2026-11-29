@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/crypto/bcrypt"
+
 	"github.com/zystem/godepot/internal/meta"
 )
 
@@ -67,6 +69,9 @@ func HashPassword(pw string) (string, error) {
 
 // CheckPassword says whether the password is the one the hash was made of.
 func CheckPassword(hash, pw string) bool {
+	if strings.HasPrefix(hash, "$2") { // a bcrypt hash of the users file (htpasswd -B); the library takes at most 72 bytes of a password
+		return len(pw) <= 72 && bcrypt.CompareHashAndPassword([]byte(hash), []byte(pw)) == nil
+	}
 	parts := strings.Split(hash, "$")
 	if len(parts) != 4 || parts[0] != "pbkdf2-sha256" {
 		return false
@@ -82,6 +87,27 @@ func CheckPassword(hash, pw string) bool {
 	}
 	got, err := pbkdf2.Key(sha256.New, pw, salt, rounds, len(want))
 	return err == nil && subtle.ConstantTimeCompare(got, want) == 1
+}
+
+// IsOwnHash says whether a hash has the form that HashPassword writes (as written in a users file), and what is wrong with one that begins like it. The hash is not named in the message.
+func IsOwnHash(hash string) (bool, error) {
+	if !strings.HasPrefix(hash, "pbkdf2-sha256$") {
+		return false, nil
+	}
+	parts := strings.Split(hash, "$")
+	if len(parts) != 4 {
+		return true, errors.New("it is cut or has too much: it is what `godepot hash-password` prints")
+	}
+	rounds, err := strconv.Atoi(parts[1])
+	if err != nil || rounds < PasswordRounds || rounds > 10_000_000 {
+		return true, fmt.Errorf("it has %q rounds: %d to 10000000", parts[1], PasswordRounds)
+	}
+	salt, err1 := base64.RawStdEncoding.DecodeString(parts[2])
+	key, err2 := base64.RawStdEncoding.DecodeString(parts[3])
+	if err1 != nil || err2 != nil || len(salt) < 16 || len(key) != 32 {
+		return true, errors.New("it is cut or changed: it is what `godepot hash-password` prints")
+	}
+	return true, nil
 }
 
 // CheckNewPassword says what is wrong with a password that is to be set.
@@ -100,6 +126,9 @@ func (s *Store) SetPassword(ctx context.Context, name, pw string) error {
 	a, err := s.Account(ctx, name)
 	if err != nil {
 		return err
+	}
+	if a.Source == SourceFile {
+		return fmt.Errorf("%w: the password of %s is in the users file: change it there", ErrBadPassword, name)
 	}
 	if a.Source != "" {
 		return fmt.Errorf("%w: the password of %s is the directory's: change it there", ErrBadPassword, name)
@@ -190,7 +219,7 @@ func (m *Memory) Add(name, pw, hash string, now time.Time) {
 // Login checks the password of a user account and says who it is: the rights of its account for the actions of data, not the admin API (an admin makes a token for that). ErrInvalid for any login that is
 // not good (the reason is in the text, for the audit log, and is not told to the client), a *LockedError for an account that is locked, ErrBusy when the machine is busy with other logins.
 func (s *Store) Login(ctx context.Context, name, pw string) (*Principal, error) {
-	rows, err := s.DB.Query(ctx, meta.S(`SELECT a.admin, a.disabled, a.password, a.kind, COALESCE(l.fails, 0), COALESCE(l.locked_until, 0) FROM accounts a LEFT JOIN login_state l ON l.account = a.name WHERE a.name = ?`, name))
+	rows, err := s.DB.Query(ctx, meta.S(`SELECT a.admin, a.disabled, a.password, a.kind, COALESCE(l.fails, 0), COALESCE(l.locked_until, 0), a.source FROM accounts a LEFT JOIN login_state l ON l.account = a.name WHERE a.name = ?`, name))
 	if err != nil {
 		return nil, err
 	}
@@ -205,6 +234,12 @@ func (s *Store) Login(ctx context.Context, name, pw string) (*Principal, error) 
 	}
 	r := rows[0]
 	hash := meta.Str(r[2])
+	if meta.Str(r[6]) == SourceFile {
+		hash = ""
+		if s.FileHash != nil {
+			hash = s.FileHash(name)
+		}
+	}
 	if until := meta.Int(r[5]); until > now.Unix() {
 		return nil, &LockedError{Until: time.Unix(until, 0)}
 	}

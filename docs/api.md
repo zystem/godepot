@@ -56,6 +56,8 @@ All of `/api/v1/` needs a token (`401` without), except `login`, `password` and 
 | `DELETE /api/v1/credentials/<the same name>` | admin | forget it, `204` |
 | `GET /api/v1/credentials` | admin | `{"items": [{"name", "set_by", "set_at"}]}`; **no call tells a secret** |
 
+An account, its password or its rights that come from the [users file](users-file.md) cannot be changed by a call: `409`.
+
 "Admin" means an admin account **and** a token whose scope has the action `admin` on repository `*`.
 
 ## The audit log
