@@ -40,7 +40,7 @@ Twelve products were looked at. The column "taken" is a requirement below; the c
 ## The parts
 
 ```
- docker / mvn / npm / pip / go / apt / dnf / helm          browser (read-only pages)        operator: file + CLI
+ docker / mvn / npm / pip / go / apt / dnf / helm          browser (web pages, by the API)  operator: API + CLI 
             │ native protocols, one port                        │                               │
             ▼                                                   ▼                               ▼
  ┌──────────────────────────────────────────────────────────────────────────────────────────────────┐
@@ -159,14 +159,15 @@ A format is done when the real client passes the conformance script of the plan 
 
 ### Operation
 
-- **O1** Settings are a file (repositories, upstreams, policies, roles, the trust of issuers), checked by `godepot validate`, read at start and on `SIGHUP`; the same things can be read by API. Secrets come from files or the environment, never from the settings file. What godepot shows to others (upstreams, the directory) may also be given with the API; it is then sealed in the database under the seal key, a file that godepot makes when there is none and the database has no key yet; a lost key is answered by a command that forgets the sealed secrets so that they can be given again. The web pages change nothing. (must)
+- **O1** **The server is set up from the web pages.** Everything that configures it is kept in the database and changed through the API and the web pages, with no restart: repositories (with upstreams and policies), accounts, passwords, rights, trusted issuers and trusts of CI jobs, the directory, and the limits of the server (how long the trash keeps, how often cleanup runs, the longest life of a token, downloads at once). The environment keeps only what is needed to start and reach the database and the store: addresses, ports, the secret of blobgate, the seal key, the TLS certificate. No settings file is needed. The one file that may be given is a **users file** in YAML, written by people, with password hashes and rights, so that nobody edits two; what comes from it is read-only through the API. What godepot shows to others (upstreams, the directory) is given with the API and sealed in the database under the seal key, or comes from a file or the environment; the seal key is a file that godepot makes when there is none and the database has no key yet; a lost key is answered by a command that forgets the sealed secrets so that they can be given again. (must; **decided 2026-11-29, not built**: today repositories, rights, issuers, trusts and the directory are in the settings file, [settings-file.md](settings-file.md))
 - **O2** Any number of replicas; none is special for clients. Background work is done by the replica that holds a lease in the database. (must)
-- **O3** The service serves TLS itself and works with no reverse proxy in front; the page for a reverse proxy says the three settings that matter (body size without limit, no buffering of bodies, timeouts). (must)
+- **O3** The service serves TLS itself when given a certificate and works with no reverse proxy in front; without one it serves plain HTTP, for internal networks that have no certificates; the page for a reverse proxy says the three settings that matter (body size without limit, no buffering of bodies, timeouts). (must)
 - **O4** Prometheus metrics for every door, every upstream (latency, errors, stale answers, cooldown refusals), the collector, the cache; `/healthz`, `/readyz`. (must)
 - **O5** Events: a webhook per repository on publish, delete, promote, a policy refusal; delivered at least once, signed. (should)
 - **O6** Backup is the backup of the database (blobgate's `backup` for rqlite) plus blobgate's own nodes; `godepot verify` then checks every reference against blobgate and names what is missing. A restore of an older database over newer blobs is safe: blobs that the old records do not name are strays and wait the grace time. (must)
 - **O7** Out: `godepot export <repository> <dir>` writes a repository in the plain layout of its format (a Maven tree, an OCI layout, a directory of tarballs with indexes) that a static web server could serve. In: `godepot import` reads the same layouts, and reads a Nexus or an Artifactory over their REST APIs (repositories, assets, checksums, properties). (must: export, plain import; should: the two importers)
-- **O8** Web pages, read-only: browse repositories, search by name, version, digest and property, see a component (assets, sizes, digests, who published, the build, scan results, who depends on the blob), copy the setup lines for a client. Files uploaded by users (raw HTML, READMEs) are served with `Content-Security-Policy: sandbox` and `nosniff`. (should)
+- **O8** Web pages that use only the public API: browse repositories, search by name, version, digest and property, see a component (assets, sizes, digests, who published, the build, scan results, who depends on the blob), copy the setup lines for a client; and, for an admin, **set up the whole server**: everything of O1. A change made in the browser is protected against forged requests. Files uploaded by users (raw HTML, READMEs) are served with `Content-Security-Policy: sandbox` and `nosniff`. (must; not built)
+- **O9** A Terraform provider for people who keep their setup in code: every thing of O1 as a resource, over the same API as the web pages. For that the API gives each thing a name that stays, reads back what was written, may be given the same write twice, and never returns a secret. (should; later; not built)
 
 ### Numbers
 
@@ -216,7 +217,6 @@ godepot is one tenant of blobgate. A second instance of godepot is a second tena
 
 - A vulnerability database, a licence database or a malware feed of its own (P10 calls yours).
 - Replication between two sites that are both written to. One site writes; another may be a proxy of it (which is a full, on-demand, read-only copy).
-- Settings made in the browser.
 - Plugins loaded at run time. A format is a package of the program.
 - A Docker registry API v1, Maven 1, or other protocols that their own clients dropped.
 - A build system, a CI, or a place for source code.
@@ -225,4 +225,4 @@ godepot is one tenant of blobgate. A second instance of godepot is a second tena
 
 1. **The second database** (D2): add PostgreSQL only if rqlite does not reach N1, or from the start. The recommendation is the first: one dependency fewer, the same one blobgate already needs.
 2. **Tier 1 order.** The plan takes OCI first (the hardest for storage), then raw, Maven, npm, PyPI, Go. Another order costs nothing if said before step 3.
-3. **The web pages** (O8): in 1.0, or after. The plan puts them last.
+3. ~~The web pages~~ **Decided 2026-11-29:** they are needed, they manage as well as show (O8), and follow the settings in the database.

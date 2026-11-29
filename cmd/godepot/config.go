@@ -28,6 +28,8 @@ type Config struct {
 	ConfigFile string
 	// SealKeyFile is the file with the key that the secrets of the database are sealed with; serve and validate need it.
 	SealKeyFile string
+	// TLSCertFile and TLSKeyFile are the certificate and the key that the port is served with over HTTPS; both empty is plain HTTP.
+	TLSCertFile, TLSKeyFile string
 	// TokenMaxLife is the longest life a token may have.
 	TokenMaxLife time.Duration
 	// MaxDownloads is how many blobs may be sent at once (docs/spec.md, P11); MinRate is the least speed of a client in bytes a second, 0 for none.
@@ -64,6 +66,10 @@ func loadConfig(env func(string) string) (*Config, error) {
 	c.BlobgateURL = env("GODEPOT_BLOBGATE_URL")
 	c.Tenant = env("GODEPOT_BLOBGATE_TENANT")
 	c.SealKeyFile = env("GODEPOT_SEAL_KEY_FILE")
+	c.TLSCertFile, c.TLSKeyFile = env("GODEPOT_TLS_CERT_FILE"), env("GODEPOT_TLS_KEY_FILE")
+	if (c.TLSCertFile == "") != (c.TLSKeyFile == "") {
+		add(errors.New("GODEPOT_TLS_CERT_FILE and GODEPOT_TLS_KEY_FILE go together: give both for HTTPS, neither for plain HTTP"))
+	}
 	if s := env("GODEPOT_BLOBGATE_STORE"); s != "" {
 		c.Store = s
 	}

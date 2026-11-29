@@ -237,11 +237,13 @@ type app struct {
 	lastCleanup time.Time
 	// keyWait is how long serve waits, alive and not ready, for a seal key that is not right, before it ends.
 	keyWait time.Duration
-	m       *appMetrics
-	reg     *metrics.Registry
-	out     io.Writer
-	errOut  io.Writer
-	log     *slog.Logger
+	// cert is what serve speaks HTTPS with; nil is plain HTTP.
+	cert   *certificate
+	m      *appMetrics
+	reg    *metrics.Registry
+	out    io.Writer
+	errOut io.Writer
+	log    *slog.Logger
 }
 
 type appMetrics struct {
@@ -369,8 +371,8 @@ func (a *app) awaitSealKey(ctx context.Context) error {
 	mux.HandleFunc("/readyz", func(w http.ResponseWriter, _ *http.Request) {
 		notReady(w, "seal_key")
 	})
-	waiting := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
-	go func() { _ = waiting.Serve(ln) }()
+	waiting := a.server("", mux)
+	go func() { _ = serveOn(waiting, ln, a.cert) }() // the same protocol as later, so that a probe sees it
 	defer func() { _ = waiting.Close() }()
 	end := time.NewTimer(a.keyWait)
 	defer end.Stop()
@@ -480,6 +482,12 @@ func (a *app) newToken(ctx context.Context, account string, life time.Duration, 
 
 func (a *app) validate(ctx context.Context) error {
 	fmt.Fprintln(a.out, "settings: ok")
+	if err := a.openCertificate(); err != nil {
+		return err
+	}
+	if a.cert != nil {
+		fmt.Fprintf(a.out, "tls: ok (the certificate ends %s)\n", a.cert.ends())
+	}
 	if a.cfg.ConfigFile != "" {
 		if err := a.loadSettings(); err != nil {
 			return err
@@ -531,8 +539,31 @@ func (a *app) reconcile(ctx context.Context, dry bool) int {
 	return 0
 }
 
+// openCertificate reads the certificate of the settings, if there is one.
+func (a *app) openCertificate() error {
+	if a.cfg.TLSCertFile == "" {
+		return nil
+	}
+	c, err := newCertificate(a.cfg.TLSCertFile, a.cfg.TLSKeyFile, a.log)
+	if err != nil {
+		return err
+	}
+	if time.Now().After(c.pair.Leaf.NotAfter) {
+		a.log.Warn("the TLS certificate has ended: clients that check it will refuse it", "ended", c.ends())
+	}
+	a.cert = c
+	return nil
+}
+
+func (a *app) server(addr string, h http.Handler) *http.Server {
+	return &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 10 * time.Second, ErrorLog: slog.NewLogLogger(a.log.Handler(), slog.LevelWarn)}
+}
+
 func (a *app) serve(ctx context.Context) error {
 	if err := a.loadSettings(); err != nil {
+		return err
+	}
+	if err := a.openCertificate(); err != nil {
 		return err
 	}
 	if err := a.start(ctx, true); err != nil {
@@ -579,24 +610,33 @@ func (a *app) serve(ctx context.Context) error {
 		}
 		mux.ServeHTTP(w, r)
 	})
-	servers := []*http.Server{{Addr: fmt.Sprintf(":%d", a.cfg.Port), Handler: door, ReadHeaderTimeout: 10 * time.Second}}
+	servers := []*http.Server{a.server(fmt.Sprintf(":%d", a.cfg.Port), door)}
+	certs := []*certificate{a.cert}
 	if a.cfg.MetricsPort != 0 {
 		mm := http.NewServeMux()
 		mm.HandleFunc("/metrics", func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 			a.reg.Render(w)
 		})
-		servers = append(servers, &http.Server{Addr: fmt.Sprintf(":%d", a.cfg.MetricsPort), Handler: mm, ReadHeaderTimeout: 10 * time.Second})
+		servers, certs = append(servers, a.server(fmt.Sprintf(":%d", a.cfg.MetricsPort), mm)), append(certs, nil) // plain HTTP: this port is for inside only
 	}
 	failed := make(chan error, len(servers))
-	for _, s := range servers {
+	for i, s := range servers {
 		go func() {
-			if err := s.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			ln, err := net.Listen("tcp", s.Addr)
+			if err == nil {
+				err = serveOn(s, ln, certs[i])
+				_ = ln.Close()
+			}
+			if err != nil && !errors.Is(err, http.ErrServerClosed) {
 				failed <- fmt.Errorf("serving %s: %w", s.Addr, err)
 			}
 		}()
 	}
-	a.log.Info("serving", "version", version, "port", a.cfg.Port, "metrics_port", a.cfg.MetricsPort, "holder", a.lease.Holder)
+	if a.cert == nil {
+		a.log.Warn("serving plain HTTP: tokens and passwords cross the network in the clear unless something in front of godepot encrypts them")
+	}
+	a.log.Info("serving", "version", version, "port", a.cfg.Port, "tls", a.cert != nil, "metrics_port", a.cfg.MetricsPort, "holder", a.lease.Holder)
 
 	// The background work stops when the context ends, and also when a server fails: a replica whose port is taken must end, not go on with no way to be asked whether it is well.
 	bgCtx, endBackground := context.WithCancel(ctx)

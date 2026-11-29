@@ -89,7 +89,7 @@ An `oci` repository may be a `proxy` (a copy, on demand, of another registry: Do
 - **Mounting from another repository**, and the automatic mount when `from` is left out (an upload is started instead).
 - **`/v2/_catalog`** (`404`: no repository is called `_catalog`).
 - **Quotas** for an OCI repository: the file is refused when it sets one.
-- TLS on the port of the program (the OCI clients refuse plain HTTP, except `localhost` for some, so put a proxy that serves TLS in front, or add the registry to the insecure ones of the client).
+- Plain HTTP with clients that refuse it (the OCI clients do, except `localhost` for some): give godepot a certificate ([tls.md](tls.md)), or add the registry to the insecure ones of the client.
 - Docker's manifests of schema 1, and digests other than SHA-256.
 
 ## What was run
