@@ -228,6 +228,14 @@ func TestOCIProxyNegativeCache(t *testing.T) {
 	r.pull("up/app", "new", im)
 }
 
+// errorBody is the body of a refusal, for a failure message; the bytes of a layer are not printed.
+func errorBody(code int, body []byte) []byte {
+	if code == 200 {
+		return nil
+	}
+	return body
+}
+
 // P2, T15: 100 clients ask one cold layer: one fetch from the registry, and every client gets the bytes.
 func TestOCIProxyJoinsFetchesOfOneLayer(t *testing.T) {
 	im := newImage(2<<20, 4)
@@ -236,15 +244,19 @@ func TestOCIProxyJoinsFetchesOfOneLayer(t *testing.T) {
 	f := newFake(t, reg.handler())
 	r := newRig(t, proxyOCI(f, ""))
 	r.expect(r.get("/v2/up/big/manifests/v"), 200)
+	const clients = 100
+	// Every client takes a place for its download. This test is about one fetch, not about the limit of downloads (oci.TestDownloadLimit): with fewer places than clients a slow machine answers some
+	// of them 503 "too many downloads", as it should.
+	r.gate.SetLimit(clients)
 	var wg sync.WaitGroup
-	bad := make(chan string, 100)
-	for i := 0; i < 100; i++ {
+	bad := make(chan string, clients)
+	for i := 0; i < clients; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			a := r.do("GET", "/v2/up/big/blobs/"+im.ldigest(), nil)
 			if a.code != 200 || !bytes.Equal(a.body, im.layer) || a.err != nil {
-				bad <- fmt.Sprintf("%d %v", a.code, a.err)
+				bad <- fmt.Sprintf("%d %v %.200s", a.code, a.err, errorBody(a.code, a.body))
 			}
 		}()
 	}
@@ -254,7 +266,7 @@ func TestOCIProxyJoinsFetchesOfOneLayer(t *testing.T) {
 		t.Fatalf("a client got %s", b)
 	}
 	if n := f.asked("GET", "/v2/big/blobs/"+im.ldigest()); n != 1 {
-		t.Fatalf("100 clients made %d fetches of the layer, want 1", n)
+		t.Fatalf("%d clients made %d fetches of the layer, want 1", clients, n)
 	}
 }
 
