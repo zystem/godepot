@@ -51,6 +51,8 @@ type Store struct {
 	MaxLife time.Duration
 	// Life, when set, is asked for the longest life instead of MaxLife: it is a setting that may change while the program runs.
 	Life func() time.Duration
+	// FileHash is the password hash that the users file has for a name; nil or "" is none.
+	FileHash func(name string) string
 	// Now is the clock (default time.Now).
 	Now func() time.Time
 }

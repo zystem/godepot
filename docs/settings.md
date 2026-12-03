@@ -2,6 +2,8 @@
 
 Reference. What the operator sets up: the repositories, which account may do what in them, who is trusted to sign the tokens of CI jobs, the directory people log in with, and the limits of the server. All of it is **kept in the database** and changed **through the API**, with no restart and no file; web pages for it are not built yet. The environment keeps only what is needed to start ([configuration.md](configuration.md)). Accounts and tokens are made while the program runs ([access.md](access.md), [api.md](api.md)): the settings say what an account may do, not who it is.
 
+Accounts with their rights may also be given in a [users file](users-file.md); what comes from it has `"source": "file"` and no call changes it.
+
 ## How to set a thing
 
 Each thing has an address. `GET` reads it, `PUT` writes it **whole** (the same write may be made twice), `DELETE` removes it. A call needs an admin account and a token with the action `admin` on `*`. What is written is what is read back.
@@ -146,6 +148,7 @@ A grant gives an account actions on the paths of repositories. A grant on a **gr
 
 | Word | Default | Meaning |
 |---|---|---|
+| `source` | none | Only in what is read: `"file"` for a right of the [users file](users-file.md). A body that has it is refused. |
 | `account` | one of `account`, `group` | The name of an account. A grant for an account that does not exist is not an error (the account may be made later). |
 | `group` | one of `account`, `group` | A group of the directory (`ldap`), compared without regard to capitals: the people in it have the grant. Local accounts have no groups. |
 | `repositories` | **required** | Patterns of repository names. |

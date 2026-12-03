@@ -6,7 +6,7 @@ Explanation. Who may do what, how a request is checked, and the reasons. The cal
 
 - An **account** is a **user** or a **robot** (an account for a program, with a plain name such as `ci-build`: no `$`, no spaces, so that no shell eats it). A **user** may have a **password** ([api.md](api.md)); a robot has none. An account gets in with **tokens**, or with its password, which gives a token (login) or is the password of basic authentication for the data of the account.
 - A **token** has an owner (an account), a **scope** (a list of grants: repositories, path patterns, actions) and an **end date**. It always ends; the longest life is `token_max_days` of the [server](settings.md#server) (90 by default). It looks like `gd_<12 hex>_<43 characters>`: the first part is its **id** (public: it is in the audit log and in listings), the second its secret. The secret is **shown once**, when the token is made, and only its SHA-256 is kept.
-- What an account may do is in the settings as **rights** ([settings.md](settings.md)), or is everything for an **admin** account.
+- What an account may do is in the settings as **rights** ([settings.md](settings.md)), or is everything for an **admin** account. Accounts with passwords and rights may also come from a [users file](users-file.md).
 - A request is allowed when **both** the account and the token's scope allow it. A token therefore never has more than its account: making a token with a wide scope gives nothing the account lacks, so a user may make tokens for oneself.
 - **Anonymous read** is a setting of a repository, off by default.
 - Accounts can be **disabled**: all their tokens stop at once, and come back when the account is enabled. A token can be **revoked** for good.

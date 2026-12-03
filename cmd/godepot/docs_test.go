@@ -116,6 +116,19 @@ func TestEveryWordOfTheSettingsFileIsInItsPage(t *testing.T) {
 	_ = auth.Read
 }
 
+// Every word of the users file has its line in docs/users-file.md.
+func TestEveryWordOfTheUsersFileIsInItsPage(t *testing.T) {
+	page := read(t, "../../docs/users-file.md")
+	for _, ty := range []reflect.Type{reflect.TypeOf(settings.Users{}), reflect.TypeOf(settings.User{}), reflect.TypeOf(settings.UserRight{}), reflect.TypeOf(settings.Group{})} {
+		for i := range ty.NumField() {
+			word, _, _ := strings.Cut(ty.Field(i).Tag.Get("yaml"), ",")
+			if !strings.Contains(page, "`"+word+"`") {
+				t.Errorf("the word %q of the users file is not in docs/users-file.md", word)
+			}
+		}
+	}
+}
+
 // Every call of the API, every header of the format raw and every action is in its page.
 func TestTheAPIAndTheFormatAreInTheirPages(t *testing.T) {
 	access, rawPage := read(t, "../../docs/api.md"), read(t, "../../docs/raw.md")

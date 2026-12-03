@@ -30,37 +30,11 @@ The plan has two halves: the steps, each with what proves it is done, and the tr
 | 11 | **Scanner hook, events, web pages** | P10, O5, O8 | a scanner that is down, with both `fail_open` and `fail_closed`; from an empty database to a pushed and pulled image with the browser and the client only; a page with a hostile README runs no script |
 | 12 | **1.0** | N1 measured; a soak of 7 days under load with a node of blobgate taken away and returned; the production checklist, troubleshooting by message, FAQ, upgrade page | the figures in the README, with dates; an upgrade from every 0.x release in CI |
 
-**Before step 9** (decided 2026-11-29): the settings are in the database and the API (O1; **done 2026-11-29**, [settings.md](settings.md); nothing was deployed, so there is no import of a settings file). Next, the users file below. The web pages (O8) follow on the same API. Later, a **Terraform provider** (O9) in a repository of its own: `terraform apply` sets up an empty server and a second `plan` shows no change.
+**Before step 9** (decided 2026-11-29): the settings are in the database and the API (O1; **done 2026-11-29**, [settings.md](settings.md); nothing was deployed, so there is no import of a settings file), and the users file in YAML (**done 2026-11-29**, [users-file.md](users-file.md)). Next, the web pages (O8) on the same API. Later, a **Terraform provider** (O9) in a repository of its own: `terraform apply` sets up an empty server and a second `plan` shows no change.
 
 Tier 2 formats NuGet and Cargo, and tier 3, come after 1.0, one per release, each by the script of step 6.
 
 The order inside the plan follows the risk: the steps that can show the design wrong (0, 2, 4, 5) come first, and the formats that only add work come after.
-
-### The users file, a sketch
-
-Not built; the words may change. Decided 2026-11-29: the file is written by people, so it is YAML.
-
-```yaml
-users:
-  alice:
-    password_hash: "$2y$12$..."   # bcrypt; `htpasswd -nB alice` prints it after "alice:"
-    rights:
-      - repositories: [files, images]
-        actions: [read, write]
-  ci-build:
-    robot: true                   # no password; gets in with tokens
-    rights:
-      - repositories: [files]
-        paths: [releases/**]
-        actions: [read, write]
-groups:                           # groups of the directory
-  developers:
-    rights:
-      - repositories: ["*"]
-        actions: [read]
-```
-
-A right has the words of a grant ([settings.md](settings.md#grants)). An unknown word or a name given twice is an error. YAML needs the first dependency for a format: the standard library of Go has none.
 
 ## The traps, and the way round each
 

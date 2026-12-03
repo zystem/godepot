@@ -27,7 +27,8 @@ Record. What is built, what was run, what is not. Dates are absolute; "not run" 
 
 Statement coverage over `./cmd/godepot` and `./internal/...` with the stand: 83.7 % on 2026-11-20 (with `-race`, all tests passing; the gate is 80 %), 87.8 % on 2026-11-17 (`go test -p 1 -coverpkg=./cmd/godepot,./internal/...`).
 - **HTTPS on the port, run 2026-11-29** (optional; plain HTTP without a certificate): [tls.md](tls.md) says what was run and what was not.
-- **The settings in the database, run 2026-11-29** ([settings.md](settings.md)): the API of every setting, replicas that follow, no settings file. Run: tests with a real rqlite; the scripts of the real clients (`login`, `oci`, `go`, `cleanup`, `oidc`, `npm`, `pypi`, `maven`, `policy`, `proxy` without its two large cases, `ldap` against Active Directory); the README try-it. Not run: two replicas as processes; the users file and the web pages are not built.
+- **The settings in the database, run 2026-11-29** ([settings.md](settings.md)): the API of every setting, replicas that follow, no settings file. Run: tests with a real rqlite; the scripts of the real clients (`login`, `oci`, `go`, `cleanup`, `oidc`, `npm`, `pypi`, `maven`, `policy`, `proxy` without its two large cases, `ldap` against Active Directory); the README try-it. Not run: two replicas as processes; the web pages are not built.
+- **The users file, run 2026-11-29**: [users-file.md](users-file.md) says what was run and what was not.
 
 The checks that CI will run, run by hand on 2026-11-17: `gofmt`, `go vet`, staticcheck v0.8.2 with all checks (no findings), gosec v2.29.0 (one finding, an intended read of the file a setting names, annotated), govulncheck v1.9.0 (no vulnerabilities), the build repeated twice for amd64 and for arm64 (the same bytes each time), the image built and run read-only with `--cap-drop ALL`.
 

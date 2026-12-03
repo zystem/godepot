@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"flag"
@@ -17,6 +18,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -52,6 +54,7 @@ const usage = `usage: godepot <command>
   serve        run: migrate the database, serve the repositories and the API, do the background work while holding the lease
   validate     check the settings of the environment and of the database, and that the database and blobgate can be used (writes nothing that stays)
   new-account  make an account: new-account NAME [-robot] [-admin]
+  hash-password print the hash of a password for the users file: the password is the first line of the standard input
   set-password set the password of a user account: the password is the first line of the standard input: set-password NAME
   new-token    make a token and print it once: new-token ACCOUNT -life 720h -repositories files -actions read,write [-paths 'releases/**']
   migrate      bring the schema of the database to the one this program writes, and stop
@@ -86,6 +89,8 @@ func run(args []string, env func(string) string, stdout, stderr io.Writer) int {
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0
+	case "hash-password": // needs no setting and no database: it can be run anywhere
+		return hashPassword(args, stdin, stdout, stderr)
 	case "serve", "validate", "migrate", "check", "reconcile", "new-account", "new-token", "set-password", "reseal", "reset-seal-key":
 	default:
 		fmt.Fprintf(stderr, "godepot: no command %q\n\n%s", cmd, usage)
@@ -210,6 +215,31 @@ func run(args []string, env func(string) string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// hashPassword prints the hash of the password on the first line of the standard input, for the users file. The password is never an argument.
+func hashPassword(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) > 0 {
+		fmt.Fprintln(stderr, "godepot hash-password takes no arguments: the password is the first line of the standard input")
+		return exitUsage
+	}
+	pw, err := bufio.NewReader(stdin).ReadString('\n')
+	if err != nil && pw == "" {
+		fmt.Fprintln(stderr, "godepot hash-password: the password is the first line of the standard input")
+		return exitUsage
+	}
+	pw = strings.TrimRight(pw, "\r\n")
+	if err := auth.CheckNewPassword(pw); err != nil {
+		fmt.Fprintf(stderr, "godepot hash-password: %v\n", err)
+		return exitFailed
+	}
+	h, err := auth.HashPassword(pw)
+	if err != nil {
+		fmt.Fprintf(stderr, "godepot hash-password: %v\n", err)
+		return exitFailed
+	}
+	fmt.Fprintln(stdout, h)
+	return 0
+}
+
 func indent(s string) string { return "  " + strings.ReplaceAll(s, "\n", "\n  ") }
 
 func splitList(s string) []string {
@@ -237,6 +267,9 @@ type app struct {
 	lastCleanup time.Time
 	// keyWait is how long serve waits, alive and not ready, for a seal key that is not right, before it ends.
 	keyWait time.Duration
+	// usersSum is of the contents of the users file in use.
+	usersMu  sync.Mutex
+	usersSum [sha256.Size]byte
 	// cert is what serve speaks HTTPS with; nil is plain HTTP.
 	cert   *certificate
 	m      *appMetrics
@@ -309,6 +342,7 @@ func newApp(cfg *Config, out, errOut io.Writer) *app {
 	a.srv.Secrets, a.srv.CredentialChanged = a.secrets, pool.Forgot
 	a.srv.Settings.Store(&settings.Settings{})
 	a.srv.Config = &settings.Store{DB: a.db}
+	a.auth.FileHash = func(name string) string { return a.srv.Users().Hash(name) }
 	a.srv.Applied = func(set *settings.Settings) {
 		l := set.Limits()
 		gate.SetLimit(l.Downloads())
@@ -346,6 +380,9 @@ func (a *app) start(ctx context.Context, checkStore bool) error {
 		return err
 	}
 	if err := meta.Migrate(ctx, a.db); err != nil {
+		return err
+	}
+	if err := a.applyUsers(ctx); err != nil {
 		return err
 	}
 	if err := a.srv.Reload(ctx); err != nil {
@@ -485,10 +522,14 @@ func (a *app) followSettings(ctx context.Context, hup <-chan os.Signal) {
 		case <-hup:
 		case <-tick.C:
 		}
-		if err := a.srv.Reload(ctx); err != nil {
+		err := a.applyUsers(ctx)
+		if rerr := a.srv.Reload(ctx); err == nil {
+			err = rerr
+		}
+		if err != nil {
 			if ctx.Err() == nil && err.Error() != said { // once for each reason, not every two seconds
 				said = err.Error()
-				a.log.Error("the settings were not read again; the ones in use stay", "error", said)
+				a.log.Error("the settings or the users file were not read again; the ones in use stay", "error", said)
 			}
 		} else {
 			said = ""
@@ -519,6 +560,16 @@ func (a *app) validate(ctx context.Context) error {
 		return fmt.Errorf("the database does not answer: %w", err)
 	}
 	fmt.Fprintln(a.out, "database: ok")
+	if a.cfg.UsersFile != "" {
+		u, _, err := a.readUsers()
+		if err != nil {
+			return err
+		}
+		if taken, err := a.auth.TakenByOthers(ctx, kinds(u)); err == nil && len(taken) > 0 { // a database with no tables yet has no account
+			return fmt.Errorf("%s: %w: %v", a.cfg.UsersFile, auth.ErrTaken, taken)
+		}
+		fmt.Fprintf(a.out, "users file: ok (%d accounts, %d groups)\n", len(u.Users), len(u.Groups))
+	}
 	if set, _, err := a.srv.Config.Load(ctx); err != nil {
 		// a database that was never migrated has no table of them yet
 		if rows, qerr := a.db.Query(ctx, meta.S(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'config'`)); qerr != nil || len(rows) > 0 {

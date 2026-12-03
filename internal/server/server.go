@@ -34,6 +34,7 @@ type Server struct {
 	// Applied is told the settings that were just taken into use.
 	Applied func(*settings.Settings)
 	loaded  loaded
+	users   atomic.Pointer[settings.Users]
 	Auth    *auth.Store
 	Audit   *audit.Log
 	Formats map[string]format.Format

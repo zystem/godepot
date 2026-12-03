@@ -175,6 +175,9 @@ func (s *Server) setPassword(w http.ResponseWriter, r *http.Request, p *auth.Pri
 	if !s.admin(w, r, p, "password.set") {
 		return
 	}
+	if s.fromFile(w, r, name) {
+		return
+	}
 	switch r.Method {
 	case http.MethodPut:
 		var body struct {
@@ -224,6 +227,9 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	if st, err := s.Auth.DirectoryState(r.Context(), strings.ToLower(body.Account)); err == nil && s.ldap() != nil && !st.Local {
 		fail(w, http.StatusBadRequest, "the password of an account of the directory is changed in the directory")
+		return
+	}
+	if s.fromFile(w, r, strings.ToLower(body.Account)) {
 		return
 	}
 	if err := auth.CheckNewPassword(body.NewPassword); err != nil {
