@@ -1,4 +1,4 @@
-# Status (2026-11-28)
+# Status (2026-12-03)
 
 Record. What is built, what was run, what is not. Dates are absolute; "not run" means it was not run.
 
@@ -29,6 +29,10 @@ Statement coverage over `./cmd/godepot` and `./internal/...` with the stand: 83.
 - **HTTPS on the port, run 2026-11-29** (optional; plain HTTP without a certificate): [tls.md](tls.md) says what was run and what was not.
 - **The settings in the database, run 2026-11-29** ([settings.md](settings.md)): the API of every setting, replicas that follow, no settings file. Run: tests with a real rqlite; the scripts of the real clients (`login`, `oci`, `go`, `cleanup`, `oidc`, `npm`, `pypi`, `maven`, `policy`, `proxy` without its two large cases, `ldap` against Active Directory); the README try-it. Not run: two replicas as processes; the web pages are not built.
 - **The users file, run 2026-11-29**: [users-file.md](users-file.md) says what was run and what was not.
+- **The bytes in Ceph, run 2026-12-03** (main at `71bf223`, blobgate 0.15.0 built from its tag, its store of kind `s3` with `dedup: "tenant"` in one bucket of Ceph 20.2.5: one OSD, pools without replicas, the gateway on another machine over plain HTTP; godepot, blobgate and rqlite on one workstation). Passed: `go test -race` (231 tests, no failure, `TestBigObject` skipped as it is without `GODEPOT_BIG_MIB`), then `TestBigObject` with 256 MiB; the client scripts `cleanup`, `go`, `ldap` (against Active Directory), `login`, `maven`, `npm`, `oci`, `oidc`, `policy`, `pypi`; `proxy` with `PROXY_BIG_MIB=256 PROXY_COLD_MIB=4`. blobgate logged no error.
+  - **Not run:** `proxy` at its full sizes (5 GiB and 512 MiB: the first try was cut off by a 15 minute limit); `docker`, `podman` and `oras` in `oci` (two not installed, `docker` does not take the plain HTTP address); a Ceph that fails or is slow on purpose; replicas of Ceph; TLS to the gateway.
+  - **Speed** was that of the network (a wireless link): 64 MiB straight to the gateway took 8.6 s to write and 10.1 s to read; 256 MiB through godepot took 33.5 s and 37.4 s, against 1.7 s and 0.5 s with the store in a local directory.
+  - **Seen:** with 100 clients on one cold layer of 4 MiB, 43 answers were `503` with `Retry-After` (the limit of 64 downloads at once, `max_downloads`); the test client asked again and every one got the layer.
 
 The checks that CI will run, run by hand on 2026-11-17: `gofmt`, `go vet`, staticcheck v0.8.2 with all checks (no findings), gosec v2.29.0 (one finding, an intended read of the file a setting names, annotated), govulncheck v1.9.0 (no vulnerabilities), the build repeated twice for amd64 and for arm64 (the same bytes each time), the image built and run read-only with `--cap-drop ALL`.
 
@@ -50,6 +54,6 @@ A 10 GiB object, 50 to 500 slow readers, 200 000 small objects and `kill -9` of 
 
 ## Not run
 
-- Anything on a second machine, on a cluster of rqlite, on a slow or failing node of blobgate, or with blobgate killed.
+- godepot or blobgate itself on a second machine (only the storage was one, in the Ceph run), on a cluster of rqlite, on a slow or failing node of blobgate, or with blobgate killed.
 - The ceiling of rqlite (plan T38). A million small objects, a mirror of two nodes, nodes of other kinds: [step0-probes.md](step0-probes.md).
 - The race tests at the 10 000 rounds the plan asks for (3000 were run on 2026-11-16).
