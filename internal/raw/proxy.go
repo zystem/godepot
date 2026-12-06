@@ -117,7 +117,7 @@ func (h *Raw) has(ctx context.Context, l *settings.Repo, path string) (bool, err
 	if err != nil {
 		return false, err
 	}
-	resp.Body.Close()
+	upstream.Discard(resp)
 	if resp.StatusCode == http.StatusOK {
 		return true, nil
 	}

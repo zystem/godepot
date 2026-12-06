@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"hash"
 	"io"
 	"math/rand/v2"
 	"net"
@@ -64,7 +65,7 @@ func hwm(p int) string {
 }
 
 // stream writes n pseudo-random bytes (the same for the same seed) to w, at most perSec bytes a second, and hashes them when h is not nil.
-func stream(w io.Writer, n int64, seed byte, perSec int64, h io.Writer) error {
+func stream(w io.Writer, n int64, seed byte, perSec int64, h hash.Hash) error {
 	var key [32]byte
 	key[0] = seed
 	rng := rand.NewChaCha8(key)
@@ -76,9 +77,9 @@ func stream(w io.Writer, n int64, seed byte, perSec int64, h io.Writer) error {
 		if k > n-sent {
 			k = n - sent
 		}
-		rng.Read(buf[:k])
+		_, _ = rng.Read(buf[:k]) // ChaCha8.Read never returns an error
 		if h != nil {
-			h.Write(buf[:k])
+			_, _ = h.Write(buf[:k]) // a hash.Hash never returns an error
 		}
 		if w != nil {
 			if _, err := w.Write(buf[:k]); err != nil {
@@ -156,7 +157,7 @@ func main() {
 	if err != nil || resp.StatusCode != 200 {
 		die("manifest: %v %v", err, resp)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close() // only the status was wanted
 	fmt.Printf("memory of godepot before: %s\n", hwm(*pid))
 
 	var retries atomic.Int64
@@ -171,7 +172,7 @@ func main() {
 				break
 			}
 			wait, _ := strconv.Atoi(resp.Header.Get("Retry-After"))
-			resp.Body.Close()
+			_ = resp.Body.Close() // a refusal: its body is not read
 			retries.Add(1)
 			time.Sleep(time.Duration(wait) * time.Second)
 		}

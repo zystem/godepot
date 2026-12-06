@@ -191,7 +191,7 @@ func (s *Store) Check(ctx context.Context) error {
 		return fmt.Errorf("reading a range of the linked object: %w", err)
 	}
 	got, err := io.ReadAll(rc)
-	rc.Close()
+	_ = rc.Close() // a read-only stream: the bytes that came are compared below
 	if err != nil || string(got) != string(data[5:13]) {
 		return fmt.Errorf("a range of the linked object is %q (%v), want %q", got, err, data[5:13])
 	}

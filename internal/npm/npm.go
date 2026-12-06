@@ -251,7 +251,7 @@ func (p *NPM) load(ctx context.Context, repo, pkg string) ([]*ver, error) {
 			return nil, err
 		}
 		b, err := io.ReadAll(io.LimitReader(rc, maxManifest+1))
-		rc.Close()
+		_ = rc.Close() // a read-only stream: whether the manifest came whole is in the error of the read, and then in its parsing
 		if err != nil {
 			return nil, err
 		}

@@ -32,7 +32,7 @@ A finding of a scanner in a component godepot ships is fixed, or is recorded in 
 
 ## Findings of static analysis
 
-`staticcheck` (all checks), `gosec` (without G104, unchecked errors) and `go vet`. A finding of any severity is fixed before the change is merged, or suppressed in the code with its reason (`// #nosec Gxxx -- reason`). CI fails on a finding.
+`staticcheck` (all checks), `gosec` (all rules) and `go vet`. A finding of any severity is fixed before the change is merged, or suppressed in the code with its reason (`// #nosec Gxxx -- reason`); an error that is ignored on purpose is written as `_ =` with the reason. CI fails on a finding.
 
 ## Secrets and credentials
 
