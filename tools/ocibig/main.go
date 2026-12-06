@@ -115,6 +115,9 @@ func die(format string, a ...any) {
 	os.Exit(1)
 }
 
+// drop closes the body of an answer of which only the status was wanted; the error of that close says nothing about the upload or the download that is measured.
+func drop(resp *http.Response) { _ = resp.Body.Close() }
+
 func main() {
 	flag.Parse()
 	if *slow > 0 {
@@ -132,13 +135,13 @@ func main() {
 		die("start: %v %v", err, resp)
 	}
 	loc := resp.Header.Get("Location")
-	resp.Body.Close()
+	drop(resp)
 	if *chunk == 0 {
 		resp, err = do("PATCH", *url+loc, r, "Content-Type", "application/octet-stream")
 		if err != nil || resp.StatusCode != 202 {
 			die("patch: %v %v", err, resp)
 		}
-		resp.Body.Close()
+		drop(resp)
 	} else {
 		var off int64
 		for off < size {
@@ -150,7 +153,7 @@ func main() {
 			if err != nil || resp.StatusCode != 202 {
 				die("patch at %d: %v %v", off, err, resp)
 			}
-			resp.Body.Close()
+			drop(resp)
 			off += n
 		}
 	}
@@ -158,11 +161,14 @@ func main() {
 	d := r.s.hex()
 	t2 := time.Now()
 	resp, err = do("PUT", *url+loc+"?digest="+d, nil)
-	if err != nil || resp.StatusCode != 201 {
-		b, _ := io.ReadAll(resp.Body)
-		die("put: %v %v %s", err, resp, b)
+	if err != nil {
+		die("put: %v", err)
 	}
-	resp.Body.Close()
+	if resp.StatusCode != 201 {
+		b, _ := io.ReadAll(resp.Body) // what could be read of the answer is shown; the run has failed either way
+		die("put: %v %s", resp, b)
+	}
+	drop(resp)
 	fmt.Printf("pushed %d MiB (%s) in parts of %d MiB: bytes sent in %s, the end of the upload in %s; %s\n", *mib, d, *chunk, sent.Round(time.Millisecond), time.Since(t2).Round(time.Millisecond), hwm(*pid))
 	if *skipGet {
 		return
@@ -175,7 +181,7 @@ func main() {
 	}
 	h := sha256.New()
 	n, err := io.Copy(h, resp.Body)
-	resp.Body.Close()
+	drop(resp)
 	if err != nil {
 		die("read: %v", err)
 	}
@@ -190,8 +196,11 @@ func main() {
 	if err != nil || resp.StatusCode != 206 {
 		die("range: %v %v", err, resp)
 	}
-	b, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	drop(resp)
+	if err != nil {
+		die("range: %v", err)
+	}
 	// The same bytes, from the generator.
 	g2, _ := newGen(size, 7)
 	skip := make([]byte, 1<<20)
@@ -200,11 +209,11 @@ func main() {
 		if k > left {
 			k = left
 		}
-		g2.rng.Read(skip[:k])
+		_, _ = g2.rng.Read(skip[:k]) // ChaCha8.Read never returns an error
 		left -= k
 	}
 	want := make([]byte, 1024)
-	g2.rng.Read(want)
+	_, _ = g2.rng.Read(want) // ChaCha8.Read never returns an error
 	fmt.Printf("range of 1 KiB from the middle equal: %v\n", bytes.Equal(b, want))
 	fmt.Printf("digest: %s\n", d)
 }

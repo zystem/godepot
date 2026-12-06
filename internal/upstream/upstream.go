@@ -281,6 +281,10 @@ func (b *body) Close() error {
 	return err
 }
 
+// Discard closes the body of an answer of which only the status and the headers were wanted. The error of that close is ignored on purpose: nothing of the body is used, and the caller has already
+// decided what the answer means.
+func Discard(resp *http.Response) { _ = resp.Body.Close() }
+
 // Missing says whether an answer means that the upstream does not give this name: a 404 (a 410, which the Go proxies use for a version they removed), or a 401 or 403 that the credentials (or the anonymous token) could not turn into an answer. Docker Hub and
 // GitHub's registry answer 401 for a name that is not there, so a refusal for one name is not an error of the upstream and does not pause it.
 func Missing(status int) bool {
@@ -348,7 +352,7 @@ func (c *Client) doTarget(ctx context.Context, method, target string, header htt
 	if err == nil && resp.StatusCode == http.StatusUnauthorized {
 		scope, ok, cerr := c.challenge(ctx, resp)
 		if cerr != nil {
-			resp.Body.Close()
+			Discard(resp)
 			release()
 			if ctx.Err() == nil {
 				c.fail(ctx, cerr.Error(), 0)
@@ -358,7 +362,7 @@ func (c *Client) doTarget(ctx context.Context, method, target string, header htt
 		}
 		if ok {
 			challenged = true
-			resp.Body.Close()
+			Discard(resp)
 			resp, err = c.once(ctx, method, target, header, scope)
 		}
 	}
@@ -377,14 +381,14 @@ func (c *Client) doTarget(ctx context.Context, method, target string, header htt
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized && !challenged && c.hasCredentials():
 		// The credentials that every request carries were refused: it is the same for every name, so it is an error of the upstream's use, and pauses it.
-		resp.Body.Close()
+		Discard(resp)
 		release()
 		c.fail(ctx, "answered 401 to the credentials", 0)
 		c.record("error")
 		return nil, ErrCredentials
 	case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
 		ra := retryAfter(resp.Header.Get("Retry-After"), c.now())
-		resp.Body.Close()
+		Discard(resp)
 		release()
 		c.fail(ctx, fmt.Sprintf("answered %d", resp.StatusCode), ra)
 		c.record("error")

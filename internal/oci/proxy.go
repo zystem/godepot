@@ -238,7 +238,7 @@ func (h *OCI) pullManifest(ctx context.Context, q format.Request, cl *upstream.C
 		if err != nil {
 			return err
 		}
-		resp.Body.Close()
+		upstream.Discard(resp)
 		switch resp.StatusCode {
 		case http.StatusOK:
 			if d, ok := ValidDigest(resp.Header.Get("Docker-Content-Digest")); ok && d == cached {

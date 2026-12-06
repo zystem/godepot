@@ -14,6 +14,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -196,6 +197,12 @@ func newPRNG(seed byte) *prng {
 }
 func (p *prng) Read(b []byte) (int, error) { return p.c.Read(b) }
 
+// drain reads a stream to its end and closes it. A measurement must not take a read that failed for a fast one, so both errors are given back.
+func drain(rc io.ReadCloser) (int64, error) {
+	n, err := io.Copy(io.Discard, rc)
+	return n, errors.Join(err, rc.Close())
+}
+
 func probeBig(ctx context.Context, r *rig, mib int) {
 	say("free on the disk of the stand: %.1f GiB; object: %d MiB", freeGiB(r.dir), mib)
 	size := int64(mib) << 20
@@ -222,7 +229,7 @@ func probeBig(ctx context.Context, r *rig, mib int) {
 	}
 	h := sha256.New()
 	n, err := io.Copy(h, rc)
-	rc.Close()
+	err = errors.Join(err, rc.Close())
 	d = time.Since(t0)
 	if err != nil || n != size || hex.EncodeToString(h.Sum(nil)) != up.Digest {
 		fatal("read back: %d bytes, %v", n, err)
@@ -237,10 +244,9 @@ func probeBig(ctx context.Context, r *rig, mib int) {
 		if err != nil {
 			fatal("range: %v", err)
 		}
-		m, _ := io.Copy(io.Discard, rc)
-		rc.Close()
-		if m != 8<<20 {
-			fatal("range of %d bytes", m)
+		m, err := drain(rc)
+		if err != nil || m != 8<<20 {
+			fatal("range of %d bytes: %v", m, err)
 		}
 		lat = append(lat, time.Since(t))
 	}
@@ -297,18 +303,27 @@ func probeSlow(ctx context.Context, r *rig, readers, mib, kbps int, dur time.Dur
 		if err != nil {
 			return -1
 		}
-		_, _ = io.Copy(io.Discard, rc)
-		rc.Close()
+		if _, err := drain(rc); err != nil {
+			return -1
+		}
 		return time.Since(t)
 	}
 	var base []time.Duration
 	for i := 0; i < 30; i++ {
-		base = append(base, fast())
+		d := fast()
+		if d < 0 {
+			fatal("a read of the small blob failed with no slow readers")
+		}
+		base = append(base, d)
 	}
 	t0 := time.Now()
-	rc, _, _ := r.layer.Open(ctx, big, 0, -1)
-	_, _ = io.Copy(io.Discard, rc)
-	rc.Close()
+	rc, _, err := r.layer.Open(ctx, big, 0, -1)
+	if err != nil {
+		fatal("open: %v", err)
+	}
+	if _, err := drain(rc); err != nil {
+		fatal("read: %v", err)
+	}
 	say("no slow readers: a fast read of a small blob p50 %v max %v; a fast read of the %d MiB object %v", pct(base, .5).Round(time.Microsecond), pct(base, 1).Round(time.Microsecond), mib, time.Since(t0).Round(time.Millisecond))
 
 	r.resetPeak()
@@ -462,8 +477,9 @@ func probeMany(ctx context.Context, r *rig, n, c int) {
 		if err != nil {
 			fatal("get: %v", err)
 		}
-		_, _ = io.Copy(io.Discard, rc)
-		rc.Close()
+		if _, err := drain(rc); err != nil {
+			fatal("get: %v", err)
+		}
 		gets = append(gets, time.Since(t))
 	}
 	say("500 reads of random objects while all are there: p50 %v p99 %v", pct(gets, .5).Round(time.Microsecond), pct(gets, .99).Round(time.Microsecond))
@@ -505,7 +521,9 @@ func standCmd(sub string) {
 // back to a state where nothing is held that nobody needs, and a second try must succeed.
 func probeKill(ctx context.Context, r *rig) {
 	if os.Getenv("GODEPOT_STAND_SCRIPT") == "" {
-		os.Setenv("GODEPOT_STAND_SCRIPT", "tools/test/blobgate-stand.sh")
+		if err := os.Setenv("GODEPOT_STAND_SCRIPT", "tools/test/blobgate-stand.sh"); err != nil {
+			fatal("%v", err)
+		}
 	}
 	short := &blob.Layer{DB: r.db, Store: r.store, Grace: 2 * time.Second, UploadTTL: 2 * time.Second}
 	data := func(seed byte, mib int) []byte {
@@ -566,9 +584,12 @@ func probeKill(ctx context.Context, r *rig) {
 		rc, _, oerr := l.Open(ctx, up2.Digest, 0, -1)
 		ok := false
 		if oerr == nil {
-			got, _ := io.ReadAll(rc)
-			rc.Close()
-			ok = bytes.Equal(got, b)
+			got, rerr := io.ReadAll(rc)
+			if err := errors.Join(rerr, rc.Close()); err != nil {
+				say("FAIL: reading back: %v", err)
+			} else {
+				ok = bytes.Equal(got, b)
+			}
 		}
 		say("the second try: ok; the blob reads back equal: %v", ok)
 		if _, err := r.db.Exec(ctx, append(l.Hold("asset:2", up2.Digest), l.Done(up2)...)...); err != nil {
