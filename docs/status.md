@@ -1,4 +1,4 @@
-# Status (2026-12-03)
+# Status (2026-12-07, 0.8.0)
 
 Record. What is built, what was run, what is not. Dates are absolute; "not run" means it was not run.
 
@@ -34,6 +34,8 @@ Statement coverage over `./cmd/godepot` and `./internal/...` with the stand: 83.
   - **Speed** was that of the network (a wireless link): 64 MiB straight to the gateway took 8.6 s to write and 10.1 s to read; 256 MiB through godepot took 33.5 s and 37.4 s, against 1.7 s and 0.5 s with the store in a local directory.
   - **Seen:** with 100 clients on one cold layer of 4 MiB, 43 answers were `503` with `Retry-After` (the limit of 64 downloads at once, `max_downloads`); the test client asked again and every one got the layer.
 
+- **2026-12-06 and 2026-12-07, before 0.8.0**: CI, the stand and the README moved to the image of blobgate 0.15.0 (the README try-it run again as written: the same outputs); gosec with all its rules, G104 included (27 findings fixed); the race of a hold and the collector made to run at fixed points of the collector's pass instead of after a sleep, so a loaded machine cannot change its outcome. `go test -race` on the stand made from the image: 231 tests, none failed, 84.5 %.
+
 The checks that CI will run, run by hand on 2026-11-17: `gofmt`, `go vet`, staticcheck v0.8.2 with all checks (no findings), gosec v2.29.0 (one finding, an intended read of the file a setting names, annotated), govulncheck v1.9.0 (no vulnerabilities), the build repeated twice for amd64 and for arm64 (the same bytes each time), the image built and run read-only with `--cap-drop ALL`.
 
 ## Step 0, run 2026-11-17
@@ -42,7 +44,7 @@ A 10 GiB object, 50 to 500 slow readers, 200 000 small objects and `kill -9` of 
 
 ## Not built
 
-- **Of step 5:** removing from a proxy's cache and a size limit for it (cleanup is step 7: the cache only grows until then); `merge: true` of a group; the referrers of an upstream; joining fetches across replicas (each replica fetches once); a claim for a name published before step 5 (list its prefix in `claims`); credentials sealed in the database (they are environment variables the file names); an upstream through an HTTP proxy.
+- **Of step 5:** removing from a proxy's cache and a size limit for it (cleanup is step 7: the cache only grows until then); `merge: true` of a group; the referrers of an upstream; joining fetches across replicas (each replica fetches once); a claim for a name published before step 5 (list its prefix in `claims`); an upstream through an HTTP proxy.
 - **Formats** other than `raw`, `oci`, `go`, `pypi`, `npm` and `maven`; promotion and builds; single sign-on of people; the token flow of `docker login`; the web pages: steps 7 to 12 of the plan.
 - Parts in the layer itself: the OCI door takes the parts in as blobs and writes the layer once more at the end ([oci.md](oci.md)).
 - CI has run on GitHub (pull request 3, 2026-11-18: `test`, `analysis`, `reproducible` and `image` passed). The release workflow ran first for 0.7.1 on 2026-11-28 ([release.md](release.md)); the chart, Scorecard and more fuzzing are not there. The OpenSSF Best Practices badge: **passing** and Baseline levels 1 and 2 since 2026-11-28 ([project 17208](https://www.bestpractices.dev/en/projects/17208)); silver and Baseline 3 not.

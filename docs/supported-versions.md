@@ -4,7 +4,7 @@ Reference. The rule is in [SECURITY.md](../SECURITY.md): the **latest release** 
 
 | Release | Date | Status |
 |---|---|---|
-| **0.7.1** | 2026-11-28 | supported: the latest |
-| 0.7.0, 0.6.0 | 2026-11-28, 2026-11-21 | not supported: update |
+| **0.8.0** | 2026-12-07 | supported: the latest |
+| 0.7.1, 0.7.0, 0.6.0 | 2026-11-28, 2026-11-28, 2026-11-21 | not supported: update ([CHANGELOG.md](../CHANGELOG.md) says how, from 0.7.1) |
 
 While godepot is before 1.0 a release may change settings and tables; [CHANGELOG.md](../CHANGELOG.md) says what to do. This page is updated by each release ([release.md](release.md)).

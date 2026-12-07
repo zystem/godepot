@@ -4,10 +4,18 @@ All notable changes. The form is that of [Keep a Changelog](https://keepachangel
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-07
+
+The settings move into the database, and are set through the API; passwords kept there are sealed with a key of the server's own; HTTPS on the port; accounts and rights may come from a YAML file written by hand.
+
+**To upgrade from 0.7.1:** back up rqlite and stop every replica of 0.7.1; make a place on a disk that lasts for the seal key and set `GODEPOT_SEAL_KEY_FILE` (the first `serve` makes the key there: keep a copy); start 0.8.0, which brings the schema from 8 to 10 (there is no way back); then give the repositories, rights, issuers, trusts and the directory again through the API ([docs/settings.md](docs/settings.md)), as nothing is read from the old settings file.
+
 ### Changed
 * **The settings file is gone.** Repositories, rights, issuers, trusts, the directory and the limits of the server are kept in the database and set through the API ([docs/settings.md](docs/settings.md)). `GODEPOT_CONFIG_FILE`, `GODEPOT_TOKEN_MAX_DAYS`, `GODEPOT_MAX_DOWNLOADS`, `GODEPOT_MIN_DOWNLOAD_RATE`, `GODEPOT_TRASH_DAYS` and `GODEPOT_CLEANUP_SECONDS` are no longer read. There is no import of an old file. The schema is 10.
 * `password_env` and `token_env` take only names that begin with `GODEPOT_CRED_`; `ca_file` of the directory is not taken (give the certificates with the API).
 * `GET /api/v1/repositories` answers a list of repositories; `GET /api/v1/settings` answers everything.
+* Tested against blobgate 0.15.0: CI, the test stand and the README use its image (they used 0.6.1); the client library `github.com/zystem/blobgate` is 0.15.0.
+* gosec runs in CI with all its rules: unchecked errors (G104) are no longer left out ([docs/security-policies.md](docs/security-policies.md)).
 * **`serve` and `validate` need `GODEPOT_SEAL_KEY_FILE`**: the file of the key that passwords in the database are sealed with, made at the first start. Keep it on a disk that lasts and keep a copy ([docs/secrets.md](docs/secrets.md)).
 ### Added
 * A users file in YAML (`GODEPOT_USERS_FILE`): accounts with password hashes (made by the new command `godepot hash-password`; bcrypt is taken too) and rights, and rights of groups, read again when it changes; what is in it cannot be changed through the API ([docs/users-file.md](docs/users-file.md)). A new dependency, `go.yaml.in/yaml/v3`.
