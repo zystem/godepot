@@ -167,6 +167,26 @@ func TestCrashAtEveryStepOfCollect(t *testing.T) {
 	}
 }
 
+// The collector that dies after it chose a blob and before its statement ran changes nothing: the blob is still read, and a later pass removes it once the times have run out.
+func TestCrashAfterTheCollectorChoseABlob(t *testing.T) {
+	r := newRig(t)
+	data := []byte("chosen and left")
+	if err := r.push("asset:1", data); err != nil {
+		t.Fatal(err)
+	}
+	r.drop("asset:1")
+	r.pass(2 * time.Hour)
+	if !r.dieAt("collect:found", func() { _, _ = r.l.Collect(context.Background(), 100) }) {
+		t.Fatal("the pass did not reach collect:found")
+	}
+	r.sound()
+	if got, err := r.read(digestOf(data)); err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("a collector that died before its statement harmed the blob: %v", err)
+	}
+	r.settle()
+	r.empty()
+}
+
 // A collector that stalls between removing the row and deleting the bytes (a pause of the process, a slow store) while a push brings the same digest back: its late delete must hit the old key only.
 func TestALateDeleteDoesNotRemoveABlobThatCameBack(t *testing.T) {
 	r := newRig(t)
@@ -273,11 +293,19 @@ func TestRaceOfPushAndCollect(t *testing.T) {
 }
 
 // A client that saw the blob (a HEAD) and commits what names it without sending bytes, against the collector: the commit is either refused whole, or the bytes are there.
+// The moment of the commit is not chosen by a sleep (a sleep is a bet on how fast the machine is, and loses on a loaded one): the collector stops at one of three named points of its pass, and
+// the commit, which runs in another goroutine, is let go there and finishes before the collector goes on. Every round has its point, so both outcomes happen in every run, and each is the one
+// that the point decides:
+//   - collect:found     the blob is chosen, its row is not yet removed: the commit wins (the statement of the collector sees a reference and changes nothing);
+//   - collect:grave     the row is removed, the bytes are not yet: the commit is refused;
+//   - dig:deleted       the bytes are removed too: the commit is refused.
 func TestRaceOfHoldAndCollect(t *testing.T) {
 	r := newRig(t)
 	ctx := context.Background()
+	points := []string{"collect:found", "collect:grave", "dig:deleted"}
 	held, refused := 0, 0
 	for i := 0; i < raceN(150); i++ {
+		at := points[i%len(points)]
 		data := []byte("seen " + strconv.Itoa(i))
 		d := digestOf(data)
 		if err := r.push("asset:old", data); err != nil {
@@ -286,33 +314,51 @@ func TestRaceOfHoldAndCollect(t *testing.T) {
 		r.drop("asset:old")
 		r.pass(2 * time.Hour)
 
+		var once sync.Once
+		reached, committed := make(chan struct{}), make(chan struct{})
+		r.l.CrashAt = func(p string) {
+			if p == at {
+				once.Do(func() { close(reached); <-committed })
+			}
+		}
 		var wg sync.WaitGroup
 		var holdErr, collectErr error
 		wg.Add(2)
 		go func() { defer wg.Done(); _, collectErr = r.l.Collect(ctx, 100) }()
 		go func() {
 			defer wg.Done()
-			time.Sleep(time.Duration(i%8) * time.Millisecond) // the pass takes a few calls: start at different moments of it
-			_, holdErr = r.db.Exec(ctx, r.l.Hold("asset:new", d)...)
+			defer close(committed)
+			select {
+			case <-reached:
+				_, holdErr = r.db.Exec(ctx, r.l.Hold("asset:new", d)...)
+			case <-time.After(time.Minute):
+				holdErr = errors.New("the collector never reached " + at)
+			}
 		}()
 		wg.Wait()
 		if collectErr != nil {
 			t.Fatal(collectErr)
 		}
-		switch why, isRefusal := meta.RefusedBy(holdErr); {
-		case holdErr == nil:
+		why, isRefusal := meta.RefusedBy(holdErr)
+		switch {
+		case holdErr == nil && at == "collect:found":
 			held++
 			if got, err := r.read(d); err != nil || !bytes.Equal(got, data) {
-				t.Fatalf("round %d: the blob was held and cannot be read: %v", i, err)
+				t.Fatalf("round %d (%s): the blob was held and cannot be read: %v", i, at, err)
 			}
 			r.drop("asset:new")
-		case isRefusal && why == blob.WhyBlobNotLive:
+			// The blob that won stays until its grace time; take it away now, or the next round's collector meets it first and stops at its point with the wrong blob.
+			r.pass(3 * time.Hour)
+			if _, err := r.l.Collect(ctx, 100); err != nil {
+				t.Fatal(err)
+			}
+		case isRefusal && why == blob.WhyBlobNotLive && at != "collect:found":
 			refused++
 			if n := r.count(`SELECT COUNT(*) FROM refs WHERE owner = 'asset:new'`); n != 0 {
-				t.Fatalf("round %d: a refused hold left a reference", i)
+				t.Fatalf("round %d (%s): a refused hold left a reference", i, at)
 			}
 		default:
-			t.Fatal(holdErr)
+			t.Fatalf("round %d (%s): the commit gave %v; at that point it must %s", i, at, holdErr, map[bool]string{true: "win", false: "be refused"}[at == "collect:found"])
 		}
 	}
 	t.Logf("held %d times, refused %d times", held, refused)

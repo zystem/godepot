@@ -55,6 +55,7 @@ func (l *Layer) Collect(ctx context.Context, limit int) (Collected, error) {
 	for _, r := range rows {
 		digest, key, since := meta.Str(r[0]), meta.Str(r[1]), meta.Int(r[2])
 		const still = ` FROM blobs WHERE digest = ? AND key = ? AND unref_since = ? AND NOT EXISTS (SELECT 1 FROM refs WHERE refs.digest = blobs.digest)`
+		l.at("collect:found") // the blob is chosen, the statement that removes the row has not run: a push that comes now must stop it
 		if _, err := l.DB.Exec(ctx,
 			meta.S(`INSERT OR IGNORE INTO graves (key, since) SELECT key, ?`+still, now, digest, key, since),
 			meta.S(`DELETE`+still, digest, key, since),
