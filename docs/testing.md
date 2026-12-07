@@ -5,13 +5,13 @@ How-to. For a contributor. Written 2026-11-17.
 The tests that matter need a real rqlite, and some a real blobgate. Without them they skip, and say so.
 
 ```bash
-BLOBGATE_IMAGE=ghcr.io/zystem/blobgate:0.6.1 tools/test/blobgate-stand.sh start
+BLOBGATE_IMAGE=ghcr.io/zystem/blobgate:0.15.0 tools/test/blobgate-stand.sh start
 ```
 
 It starts two rqlites (for godepot on `127.0.0.1:24801`, for blobgate on `:24802`) and a blobgate on `:24803` with two directories for nodes and one store with `dedup: "tenant"`, and prints the `export` lines that the tests read. Take them into your shell:
 
 ```bash
-eval "$(BLOBGATE_IMAGE=ghcr.io/zystem/blobgate:0.6.1 tools/test/blobgate-stand.sh start)"
+eval "$(BLOBGATE_IMAGE=ghcr.io/zystem/blobgate:0.15.0 tools/test/blobgate-stand.sh start)"
 go test -race -count=1 -p 1 ./...
 tools/test/blobgate-stand.sh stop
 ```

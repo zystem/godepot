@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # What the tests need on this machine, started and stopped by one command:
 #   a rqlite for godepot (127.0.0.1:24801), and a blobgate with its own rqlite (127.0.0.1:24803 and :24802), two nodes that are directories, one store with dedup "tenant".
-# blobgate is the image BLOBGATE_IMAGE (for example ghcr.io/zystem/blobgate:0.6.1), or the program BLOBGATE_BIN (or `blobgate` in the PATH).
+# blobgate is the image BLOBGATE_IMAGE (for example ghcr.io/zystem/blobgate:0.15.0), or the program BLOBGATE_BIN (or `blobgate` in the PATH).
 #   eval "$(tools/test/blobgate-stand.sh start)"   starts them, and sets the GODEPOT_* variables the tests read
 #   tools/test/blobgate-stand.sh stop              stops and removes them
 set -euo pipefail
