@@ -40,7 +40,7 @@ docker run -d --name gd-rq -p 4011:4001 rqlite/rqlite -fk -disco-mode=
 docker run -d --name blobgate --network host --read-only --tmpfs /data:rw,mode=1777,size=2g \
   -e BLOBGATE_RQLITE_URL=http://127.0.0.1:4001 -e BLOBGATE_PORT=18090 -e BLOBGATE_SHIM_PORT=0 \
   -e BLOBGATE_TENANTS=godepot=a-godepot-secret-16-chars -e BLOBGATE_ADMIN_TOKEN=an-admin-token-16-chars \
-  -e BLOBGATE_SEAL_KEY=a-seal-key-16-chars-long ghcr.io/zystem/blobgate:0.15.0
+  -e BLOBGATE_SEAL_KEY=a-seal-key-16-chars-long ghcr.io/zystem/blobgate:0.16.0
 sleep 5
 ```
 
@@ -157,7 +157,7 @@ would remove (dry: nothing was changed, use -fix) 0 keys that nothing names
 
 Two blobs, not one: the bytes of the refused write (`bye`) were taken in and are kept until the grace time (24 hours) has passed, in case a client was about to name them; then the collector removes them.
 
-Run on 2026-11-29 with the image of this repository and blobgate 0.6.1, and again on 2026-12-06 with blobgate 0.15.0 (the image this page names): every output was the same as shown, except the token and its id, the `created_at` and the end date, which are those of the run. The outputs are the ones that run printed, except the lines said above to be cut, and the token and its id, which are different every time; the `created_at` and the end date are those of that run. Not run by a test: a test that runs this page is still to do. Remove it all with `docker rm -f godepot blobgate bg-rq gd-rq && docker volume rm godepot-key`.
+Run on 2026-11-29 with the image of this repository and blobgate 0.6.1, on 2026-12-06 with blobgate 0.15.0, and on 2026-12-09 with blobgate 0.16.0 (the image this page names): every output was the same as shown, except the token and its id, the `created_at` and the end date, which are those of the run. The outputs are the ones that run printed, except the lines said above to be cut, and the token and its id, which are different every time; the `created_at` and the end date are those of that run. Not run by a test: a test that runs this page is still to do. Remove it all with `docker rm -f godepot blobgate bg-rq gd-rq && docker volume rm godepot-key`.
 
 **Next:** [docs/proxy-howto.md](docs/proxy-howto.md) (a proxy of Docker Hub and a group), [docs/oci-clients.md](docs/oci-clients.md) (the same account and token push images and charts), [docs/raw.md](docs/raw.md) (every request of the format), [docs/access.md](docs/access.md) (accounts, scopes: why it is so), [docs/api.md](docs/api.md) (the API, the audit log).
 
