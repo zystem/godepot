@@ -90,8 +90,18 @@ The tags are annotated and **not signed**.
 
 The same source with the same Go version gives the same bytes, and CI checks it on every change (`reproducible` in `ci.yml`). `tools/release/package.sh X.Y.Z DIR`, run in a clean checkout of the tag with the Go version of `go.mod`, makes the archives of the release again: compare their SHA-256 with `checksums.txt`.
 
-**0.7.1, arm64, does not compare.** The program in that archive is stamped as built from a changed tree (`go version -m` shows `v0.7.1+dirty`, `vcs.modified=true`): the workflow wrote the amd64 archive into the checkout before it built arm64. The source was that of the tag; the stamp makes the bytes differ. The amd64 archive compares. Fixed after 0.7.1.
+**0.7.1, arm64, does not compare.** The program in that archive is stamped as built from a changed tree (`go version -m` shows `v0.7.1+dirty`, `vcs.modified=true`): the workflow wrote the amd64 archive into the checkout before it built arm64. The source was that of the tag; the stamp makes the bytes differ. The amd64 archive compares. Fixed in 0.8.0: both archives of 0.8.0 compare, and `go version -m` shows, for each program:
+
+```
+	mod	github.com/zystem/godepot	v0.8.0	
+	build	vcs.revision=1230d8c7ef82d852324e72d70d78632c3a5febbb
+	build	vcs.modified=false
+```
+
+(cut: only these lines of its output.) Make the archives in a clone of the tag (`git clone --branch vX.Y.Z`): in a `git worktree` of it, Go can fail to read the state of the tree and stop with `error obtaining VCS status`.
 
 ## What was run
 
 2026-11-28, on linux/amd64 with `cosign` 3.0.2, against 0.7.1: every command above; `cosign verify-blob` also for both archives and the bill of materials (each `Verified OK`), and with the identity of another tag (refused); the image pulled with no login; the amd64 archive made again, byte for byte the same. **Not run:** the arm64 program or image on an arm64 machine.
+
+2026-12-09, on linux/amd64 with `cosign` 3.0.2 and Go 1.26.11, against 0.8.0: every command above, with `0.8.0` in place of `0.7.1`; each printed what is shown here. Also: `cosign verify-blob` for both archives and the bill of materials (each `Verified OK`), and with the identity of `v0.7.1` (refused: `expected SAN value ... got ...@refs/tags/v0.8.0`); `gh attestation verify` for both archives (exit code 0), and with `--signer-workflow` set to `ci.yml` (refused, exit code 1); the image pulled with no login, its index lists linux/amd64 and linux/arm64; **both** archives made again in a clone of the tag, byte for byte the same as `checksums.txt`. **Not run:** the arm64 program or image on an arm64 machine (this machine cannot run arm64 programs: `exec format error`).

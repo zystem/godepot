@@ -24,4 +24,6 @@ A tag is not moved: a release that is wrong is replaced by the next version.
 
 ## What was run
 
-2026-11-28: the workflow, for `v0.7.1`, its first run, passed; what it published was checked as [verifying-releases.md](verifying-releases.md) says. It showed one fault (the arm64 program was stamped as built from a changed tree), fixed in `tools/release/package.sh`: the fixed script, run in a clean copy with the archives written inside it, stamped both programs as unchanged. **The fixed script has not run in the workflow yet.** **Not run:** a tag with a suffix, a version from 1.0 on (`latest`).
+2026-11-28: the workflow, for `v0.7.1`, its first run, passed; what it published was checked as [verifying-releases.md](verifying-releases.md) says. It showed one fault (the arm64 program was stamped as built from a changed tree), fixed in `tools/release/package.sh`: the fixed script, run in a clean copy with the archives written inside it, stamped both programs as unchanged.
+
+2026-12-08: the workflow, for `v0.8.0`, passed (`ci` and `publish`); the first run of the fixed script in the workflow. On 2026-12-09 what it published was checked as [verifying-releases.md](verifying-releases.md) says: both programs are stamped as unchanged, and both archives, made again from the tag, are byte for byte the same as the published ones. **Not run:** a tag with a suffix, a version from 1.0 on (`latest`).
