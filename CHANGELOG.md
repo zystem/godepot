@@ -4,7 +4,7 @@ All notable changes. The form is that of [Keep a Changelog](https://keepachangel
 
 ## [Unreleased]
 
-## [0.8.0] - 2026-12-07
+## [0.8.0] - 2026-12-08
 
 The settings move into the database, and are set through the API; passwords kept there are sealed with a key of the server's own; HTTPS on the port; accounts and rights may come from a YAML file written by hand.
 
