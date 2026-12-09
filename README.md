@@ -4,7 +4,7 @@
 
 **godepot is a repository manager (packages and images for `docker`, `mvn`, `npm`, `pip`, `go`) that keeps every byte in [blobgate](https://github.com/zystem/blobgate), once, and frees the disk by itself.**
 
-> **Status, 2026-12-07 (0.8.0): early, before 1.0** (settings and tables may still change). **Six formats are served**, each as hosted, proxy and group repositories: `raw` (files by path, with `curl`), `oci` (images, Helm charts and any artifact), `go`, `pypi`, `npm` and `maven`. People and programs get in with tokens, with the password of a local account or of LDAP or Active Directory, and CI jobs with their own signed token (OIDC). Also: cleanup with a trash, cooldown and block lists for proxies, an audit log, metrics, HTTPS on its own port (optional). Everything is set up through the API and kept in the database; accounts and rights may also come from a YAML file. **Not built:** apt, rpm and Helm repositories, promotion and builds, single sign-on of people in a browser, web pages, signed tags. What is built, what was run and what was not: [docs/status.md](docs/status.md); what comes next: [docs/spec.md](docs/spec.md) and [docs/plan.md](docs/plan.md).
+> **Status, 2026-12-09 (0.9.0): early, before 1.0** (settings and tables may still change). **Six formats are served**, each as hosted, proxy and group repositories: `raw` (files by path, with `curl`), `oci` (images, Helm charts and any artifact), `go`, `pypi`, `npm` and `maven`. People and programs get in with tokens, with the password of a local account or of LDAP or Active Directory, and CI jobs with their own signed token (OIDC). Also: cleanup with a trash, cooldown and block lists for proxies, an audit log, metrics, HTTPS on its own port (optional). Everything is set up through the API and kept in the database; accounts and rights may also come from a YAML file. **Not built:** apt, rpm and Helm repositories, promotion and builds, single sign-on of people in a browser, web pages, signed tags. What is built, what was run and what was not: [docs/status.md](docs/status.md); what comes next: [docs/spec.md](docs/spec.md) and [docs/plan.md](docs/plan.md).
 
 ## When to use it, and when not
 
@@ -165,7 +165,7 @@ Run on 2026-11-29 with the image of this repository and blobgate 0.6.1, on 2026-
 
 | Way | For | Notes |
 |---|---|---|
-| `docker run ghcr.io/zystem/godepot:0.8.0` | production, tests | the published image (amd64, arm64), signed: [docs/verifying-releases.md](docs/verifying-releases.md); the git tags are not signed |
+| `docker run ghcr.io/zystem/godepot:0.9.0` | production, tests | the published image (amd64, arm64), signed: [docs/verifying-releases.md](docs/verifying-releases.md); the git tags are not signed |
 | the archive of a [release](https://github.com/zystem/godepot/releases) | production without containers | the program for linux/amd64 and linux/arm64, signed, from 0.7.1 |
 | `docker build .` | tests, the try-it | a static program in an image with no shell, user 65532, a read-only root; the one thing written to a disk is the seal key, on a volume at `/var/lib/godepot` |
 | `go build ./cmd/godepot` (Go 1.26) | a workstation, changes | |

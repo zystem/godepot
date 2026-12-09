@@ -1,4 +1,4 @@
-# Status (2026-12-07, 0.8.0)
+# Status (2026-12-09, 0.9.0)
 
 Record. What is built, what was run, what is not. Dates are absolute; "not run" means it was not run.
 
