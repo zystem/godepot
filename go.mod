@@ -7,7 +7,7 @@ require (
 	github.com/go-ldap/ldap/v3 v3.4.15
 	github.com/zystem/blobgate v0.17.0
 	go.yaml.in/yaml/v3 v3.0.6
-	golang.org/x/crypto v0.59.0
+	golang.org/x/crypto v0.60.0
 )
 
 require (
