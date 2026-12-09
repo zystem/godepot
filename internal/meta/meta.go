@@ -40,7 +40,8 @@ type Rows [][]any
 type DB interface {
 	// Exec applies the statements together or not at all, and returns the number of rows each changed.
 	// A statement that fails because the data say no (a guard, a unique key) gives a *Refused and changes nothing. Any other failure is an *Unavailable; the caller cannot know whether the list was applied
-	// and must make its lists safe to send again.
+	// and must make its lists safe to send again. A list is applied once at most, even when the database itself tries it twice (Rqlite says how), so a *Refused and the numbers of rows are
+	// those of the one try that counted.
 	Exec(ctx context.Context, stmts ...Stmt) ([]int64, error)
 	// Query runs one SELECT and sees everything that an Exec that has returned has written, whoever sent it.
 	Query(ctx context.Context, s Stmt) (Rows, error)

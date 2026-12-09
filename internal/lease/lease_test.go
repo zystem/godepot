@@ -2,7 +2,6 @@ package lease_test
 
 import (
 	"context"
-	"os"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/zystem/godepot/internal/lease"
 	"github.com/zystem/godepot/internal/meta"
+	"github.com/zystem/godepot/internal/rqtest"
 	"github.com/zystem/godepot/internal/testutil"
 )
 
@@ -21,10 +21,7 @@ func (c *clock) pass(d time.Duration) { c.t.Add(int64(d / time.Second)) }
 
 func setup(t *testing.T) (meta.DB, *clock) {
 	t.Helper()
-	url := os.Getenv("GODEPOT_RQLITE_URL")
-	if url == "" {
-		t.Skip("GODEPOT_RQLITE_URL is not set")
-	}
+	url := rqtest.URL(t)
 	db := meta.NewRqlite(url)
 	ctx := context.Background()
 	if err := testutil.Reset(ctx, db); err != nil {

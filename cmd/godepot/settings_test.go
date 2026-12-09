@@ -2,12 +2,12 @@ package main
 
 import (
 	"context"
-	"os"
 	"strings"
 	"testing"
 
 	"github.com/zystem/godepot/internal/auth"
 	"github.com/zystem/godepot/internal/meta"
+	"github.com/zystem/godepot/internal/rqtest"
 	"github.com/zystem/godepot/internal/settings"
 )
 
@@ -15,7 +15,7 @@ import (
 func putSettings(t *testing.T, text string, limits *settings.Limits) *settings.Store {
 	t.Helper()
 	ctx := context.Background()
-	db := meta.NewRqlite(os.Getenv("GODEPOT_RQLITE_URL"))
+	db := meta.NewRqlite(rqtest.URL(t))
 	if err := meta.Migrate(ctx, db); err != nil {
 		t.Fatal(err)
 	}
