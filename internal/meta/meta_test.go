@@ -3,16 +3,14 @@ package meta
 import (
 	"context"
 	"errors"
-	"os"
 	"testing"
+
+	"github.com/zystem/godepot/internal/rqtest"
 )
 
 func testDB(t *testing.T) *Rqlite {
 	t.Helper()
-	url := os.Getenv("GODEPOT_RQLITE_URL")
-	if url == "" {
-		t.Skip("GODEPOT_RQLITE_URL is not set")
-	}
+	url := rqtest.URL(t)
 	db := NewRqlite(url)
 	// Tables of this test only: the tests of other packages use the real ones in the same database at the same time.
 	for _, sql := range []string{

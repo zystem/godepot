@@ -4,6 +4,12 @@ All notable changes. The form is that of [Keep a Changelog](https://keepachangel
 
 ## [Unreleased]
 
+### Fixed
+* **A write could be answered wrongly when rqlite has more than one node.** A node of rqlite that sends a call on to the leader tries it twice by itself, so a list of statements could be applied by the first try and refused by its own guard at the second: a new file was then answered `200` instead of `201` (seen in a test that kills the leader); in the same way a token revoked could be answered as not found, and a lease taken as not taken (read in the code, not seen). Every list now carries a mark (a row of the new table `exec_marks`, kept an hour) and is applied once at most; its answer is that of the try that counted. A call that fails is sent again for up to 3 seconds (a change of leader), which the mark makes safe for a write.
+
+### Changed
+* The tests run against rqlite clusters of three nodes, never a single node, reached through an address that sends each connection to a ready node in turn (`tools/rqcluster`); a test of a database with one node fails. A new test kills the leader while files are written and finds every acknowledged file. The stand's ports can be moved with `GODEPOT_STAND_PORT`; `GODEPOT_STAND_HOSTNET` is gone ([docs/testing.md](docs/testing.md)).
+
 ## [0.8.0] - 2026-12-08
 
 The settings move into the database, and are set through the API; passwords kept there are sealed with a key of the server's own; HTTPS on the port; accounts and rights may come from a YAML file written by hand.

@@ -4,7 +4,6 @@ package testutil
 import (
 	"context"
 	"io"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -12,16 +11,14 @@ import (
 
 	"github.com/zystem/godepot/internal/blob"
 	"github.com/zystem/godepot/internal/meta"
+	"github.com/zystem/godepot/internal/rqtest"
 )
 
 // DB connects to the rqlite of GODEPOT_RQLITE_URL, drops every table in it and migrates. The test is skipped when the variable is not set. The packages of the tests share one database, so
 // they run one at a time (go test -p 1).
 func DB(t testing.TB) meta.DB {
 	t.Helper()
-	url := os.Getenv("GODEPOT_RQLITE_URL")
-	if url == "" {
-		t.Skip("GODEPOT_RQLITE_URL is not set: this is tested against a real rqlite")
-	}
+	url := rqtest.URL(t)
 	ctx := context.Background()
 	db := meta.NewRqlite(url)
 	if err := Reset(ctx, db); err != nil {
@@ -33,9 +30,9 @@ func DB(t testing.TB) meta.DB {
 	return db
 }
 
-// Reset drops every table of the database.
+// Reset drops every table of the database, but for the marks of the client (meta.Rqlite), which a list that drops them could not write its mark into.
 func Reset(ctx context.Context, db meta.DB) error {
-	rows, err := db.Query(ctx, meta.S(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`))
+	rows, err := db.Query(ctx, meta.S(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name != 'exec_marks'`))
 	if err != nil {
 		return err
 	}

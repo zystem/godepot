@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/zystem/godepot/internal/meta"
+	"github.com/zystem/godepot/internal/rqtest"
 	"github.com/zystem/godepot/internal/seal"
 )
 
@@ -58,6 +59,7 @@ func TestCommandsAgainstTheStand(t *testing.T) {
 	if os.Getenv("GODEPOT_BLOBGATE_URL") == "" || os.Getenv("GODEPOT_RQLITE_URL") == "" {
 		t.Skip("GODEPOT_BLOBGATE_URL and GODEPOT_RQLITE_URL are not set (tools/test/blobgate-stand.sh)")
 	}
+	rqtest.URL(t)
 	keyFile := newSealKey(t)
 	t.Setenv("GODEPOT_SEAL_KEY_FILE", "")
 	if code, _, errs := runCmd("validate"); code != exitFailed || !strings.Contains(errs, "GODEPOT_SEAL_KEY_FILE is required") {
@@ -116,10 +118,7 @@ func TestCommandsAgainstTheStand(t *testing.T) {
 
 // Two replicas of the background work: one holds the lease, the other waits; the one that lets go is replaced at once.
 func TestOnlyOneReplicaDoesTheBackgroundWork(t *testing.T) {
-	url := os.Getenv("GODEPOT_RQLITE_URL")
-	if url == "" {
-		t.Skip("GODEPOT_RQLITE_URL is not set")
-	}
+	url := rqtest.URL(t)
 	cfg, err := loadConfig(envOf(map[string]string{"GODEPOT_RQLITE_URL": url, "GODEPOT_BLOBGATE_URL": "http://127.0.0.1:1", "GODEPOT_BLOBGATE_TENANT": "t", "GODEPOT_BLOBGATE_SECRET": "a-secret-of-16-chars"}))
 	if err != nil {
 		t.Fatal(err)
@@ -154,6 +153,7 @@ func standEnv(t *testing.T) {
 	if os.Getenv("GODEPOT_BLOBGATE_URL") == "" || os.Getenv("GODEPOT_RQLITE_URL") == "" {
 		t.Skip("GODEPOT_BLOBGATE_URL and GODEPOT_RQLITE_URL are not set (tools/test/blobgate-stand.sh)")
 	}
+	rqtest.URL(t)
 	newSealKey(t)
 }
 

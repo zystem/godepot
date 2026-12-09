@@ -2,19 +2,31 @@
 
 How-to. For a contributor. Written 2026-11-17.
 
-The tests that matter need a real rqlite, and some a real blobgate. Without them they skip, and say so.
+The tests that matter need a real rqlite cluster, and some a real blobgate. Without them they skip, and say so. A single rqlite node is refused: a test given one fails with "the tests need a cluster of at least two". One node never forwards a call to a leader and never elects one, and the faults of both (a call that rqlite itself sends twice) cannot happen there.
+
+The stand needs Docker and Go.
 
 ```bash
 BLOBGATE_IMAGE=ghcr.io/zystem/blobgate:0.15.0 tools/test/blobgate-stand.sh start
 ```
 
-It starts two rqlites (for godepot on `127.0.0.1:24801`, for blobgate on `:24802`) and a blobgate on `:24803` with two directories for nodes and one store with `dedup: "tenant"`, and prints the `export` lines that the tests read. Take them into your shell:
+```
+rqlite: 3 nodes, leader godepot-rqcluster-1240071-1, at http://127.0.0.1:24801
+rqlite: 3 nodes, leader godepot-rqcluster-1240072-2, at http://127.0.0.1:24802
+export GODEPOT_RQLITE_URL=http://127.0.0.1:24801 GODEPOT_BLOBGATE_URL=http://127.0.0.1:24803 ...
+```
+
+(The `export` line is cut; the numbers in the names of the containers are those of the run.)
+
+It starts two rqlite clusters of three nodes each (for godepot on `127.0.0.1:24801`, for blobgate on `:24802`) and a blobgate on `:24803` with two directories for nodes and one store with `dedup: "tenant"`, and prints the `export` lines that the tests read. Each cluster is reached through one address that sends each connection to a ready node in turn (its `/readyz`), as a Service of Kubernetes does, so most calls reach a follower and go through its forwarding to the leader. `tools/rqcluster` does that; it is built and started by the stand, and removes its containers when it is stopped. Take the lines into your shell:
 
 ```bash
 eval "$(BLOBGATE_IMAGE=ghcr.io/zystem/blobgate:0.15.0 tools/test/blobgate-stand.sh start)"
 go test -race -count=1 -p 1 ./...
 tools/test/blobgate-stand.sh stop
 ```
+
+`TestRqliteLeaderIsKilled` (in `cmd/godepot`) starts a third cluster of its own, writes files from eight clients, kills the leader with `docker kill` after two seconds and goes on for eight more. Every write answered `201` must read back with its bytes, and every answer must be `201` or `503`. It takes about 22 seconds.
 
 `-p 1` is **required**: the packages share one database, and each test drops and makes the tables, so two packages at once break each other.
 
@@ -188,7 +200,7 @@ log       ok       neither password, nor the token, is in the log of the program
 
 | Variable | Meaning |
 |---|---|
-| `GODEPOT_RQLITE_URL` | The rqlite of the tests. Without it the tests that need a database skip. |
+| `GODEPOT_RQLITE_URL` | The rqlite cluster of the tests, at least two nodes. Without it the tests that need a database skip; with a single node they fail. |
 | `GODEPOT_BLOBGATE_URL`, `GODEPOT_BLOBGATE_TENANT`, `GODEPOT_BLOBGATE_SECRET`, `GODEPOT_BLOBGATE_STORE` | A real blobgate for the tests of the blob layer. Without them the layer is tested over a store in memory that links as blobgate does. With them the whole suite runs over blobgate, and each test first removes every key of the tenant. |
 | `GODEPOT_RACE_N` | Rounds of the race tests (default 150). |
 | `GODEPOT_BIG_MIB` | Runs `TestBigObject`: a stream of this many MiB through the layer. Skipped without it. |
@@ -196,7 +208,7 @@ log       ok       neither password, nor the token, is in the log of the program
 | `GODEPOT_STAND_DIR` | Where the stand keeps its directories (default `$TMPDIR/godepot-bg-stand`). |
 | `GODEPOT_STAND_NODES` | `1`: the store of the stand has one node, not two (for the probes that write a lot). |
 | `GODEPOT_STAND_BLOBGATE_ENV` | More settings for the program of blobgate, separated by spaces (`BLOBGATE_THREADS=64`). |
-| `GODEPOT_STAND_HOSTNET` | `1`: the two rqlites run on the host network. Through docker's port forwarding many connections were reset: [step0-probes.md](step0-probes.md). |
+| `GODEPOT_STAND_PORT` | The first of the three ports of the stand: godepot's rqlite, then blobgate's rqlite, then blobgate (default 24801). The three must be below 32768, out of the kernel's own range of ports. |
 | `GODEPOT_STAND_SCRIPT` | The path of the stand script, for `tools/probe kill` (default `tools/test/blobgate-stand.sh`). |
 
 ## What was run
@@ -207,3 +219,5 @@ On 2026-11-17, on one workstation with the stand above (blobgate 0.6.1 as the im
 - `TestBigObject` with 2048 MiB over blobgate: the stream was taken in, linked and made live in 13.6 seconds, read back whole in 3.6 seconds with the digest equal, and a range from the middle was right; the test process held 3 MiB of heap at the end. blobgate's resident memory was 35 MiB when looked at afterwards (not its peak). 10 GiB was **not** run (the disk had 45 GiB free).
 
 Not run: any of this on a second machine, on a cluster of rqlite, or on a slow node.
+
+On 2026-12-09, on one workstation, with both rqlites as clusters of three (`rqlite/rqlite:10.5.1`) and blobgate 0.15.0 as the image: `go test -race -count=1 -p 1 ./...`, 236 tests, none failed but the docs test before this page named `GODEPOT_STAND_PORT`, `TestBigObject` skipped. `TestRqliteLeaderIsKilled` passed 6 times of 6 (1427 to 1785 files acknowledged, none lost; once 5 answers of `503`). With the mark of `meta.Rqlite` taken out on purpose it failed 3 times of 3: once a new file was answered `200` (a guard refused the second try of rqlite's own, after the first was applied), and twice no write was acknowledged after the leader died (not looked into further). **Not run:** the probes of step 0 on the clusters (the old way around docker's port forwarding, `GODEPOT_STAND_HOSTNET`, is gone).

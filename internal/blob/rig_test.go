@@ -17,6 +17,7 @@ import (
 	"github.com/zystem/godepot/internal/blob"
 	"github.com/zystem/godepot/internal/blobgate"
 	"github.com/zystem/godepot/internal/meta"
+	"github.com/zystem/godepot/internal/rqtest"
 	"github.com/zystem/godepot/internal/testutil"
 )
 
@@ -145,10 +146,7 @@ type died struct{ at string }
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	url := os.Getenv("GODEPOT_RQLITE_URL")
-	if url == "" {
-		t.Skip("GODEPOT_RQLITE_URL is not set: the blob layer is tested against a real rqlite")
-	}
+	url := rqtest.URL(t)
 	ctx := context.Background()
 	db := meta.NewRqlite(url)
 	if err := testutil.Reset(ctx, db); err != nil {
