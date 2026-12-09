@@ -28,8 +28,8 @@ github.com/pmezard/go-difflib v1.0.0 h1:4DBwDE0NGyQoBHbLQYPwSUPoCMWR5BEzIk/f1lZb
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
 github.com/stretchr/testify v1.8.1 h1:w7B6lhMri9wdJUVmEZPGGhZzrYTPvgJArz7wNPgYKsk=
 github.com/stretchr/testify v1.8.1/go.mod h1:w2LPCIKwWwSfY2zedu0+kehJoqGctiVI29o6fzry7u4=
-github.com/zystem/blobgate v0.15.0 h1:HWd9lT2Js4XRSfEy0kimonR+nAZiVwmizyluHJjlCVw=
-github.com/zystem/blobgate v0.15.0/go.mod h1:h4cEIVcNSOoOnEQWXv0g69F/ejykusU5NK0zAXYoLTk=
+github.com/zystem/blobgate v0.16.0 h1:CIMf7H5sPzOCKEnArNEeEHZZdWZEQ4L9sZujiA9jop4=
+github.com/zystem/blobgate v0.16.0/go.mod h1:h4cEIVcNSOoOnEQWXv0g69F/ejykusU5NK0zAXYoLTk=
 go.yaml.in/yaml/v3 v3.0.6 h1:zcDfvjXEqTQmpjniUBLc91xYJMB2c4QOFxEF/LCEckM=
 go.yaml.in/yaml/v3 v3.0.6/go.mod h1:HVTZu1O7/Vkt2N+BFy8Zza+lnLsABggaTM2ZpNIGuKg=
 golang.org/x/crypto v0.59.0 h1:xS2jhqYbzNrpvkWP2YTDf4TJwBy3ykR03i8vFDxEc7c=

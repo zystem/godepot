@@ -9,6 +9,7 @@ All notable changes. The form is that of [Keep a Changelog](https://keepachangel
 
 ### Changed
 * The tests run against rqlite clusters of three nodes, never a single node, reached through an address that sends each connection to a ready node in turn (`tools/rqcluster`); a test of a database with one node fails. A new test kills the leader while files are written and finds every acknowledged file. The stand's ports can be moved with `GODEPOT_STAND_PORT`; `GODEPOT_STAND_HOSTNET` is gone ([docs/testing.md](docs/testing.md)).
+* Tested against blobgate 0.16.0: CI, the test stand and the README use its image, and the client library `github.com/zystem/blobgate` is 0.16.0 (both were 0.15.0). Nothing in godepot changes. What blobgate 0.16.0 changes for a store of godepot: an S3 bucket with versioning `Enabled` is refused when the store is registered; a slow node is left behind when `min_acks` is less than the number of nodes (see blobgate's `CHANGELOG.md` and `docs/upgrading.md`).
 
 ## [0.8.0] - 2026-12-08
 
