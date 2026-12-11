@@ -4,6 +4,12 @@ All notable changes. The form is that of [Keep a Changelog](https://keepachangel
 
 ## [Unreleased]
 
+### Security
+* Built with Go 1.26.12 (the Dockerfile, `go.mod`), which fixes GO-2026-7037, 7039, 7049, 7051 and 7052 in `net/http` and `mime/multipart` of the standard library: govulncheck found them in code that godepot calls (`internal/upstream`, `internal/metrics`, `internal/pypi/upload.go`), and CI was red on them. `golang.org/x/net` is 0.64.0 and `golang.org/x/crypto` 0.60.0.
+
+### Changed
+* Tested against blobgate 0.17.1: CI, the test stand and the README use its image, and the client library `github.com/zystem/blobgate` is 0.17.1. Nothing in godepot changes. 0.17.1 is a rebuild with the same fixes of Go, and fixes a start that could fail with `duplicate column name` on a cluster of rqlite; update blobgate from 0.17.0 and older.
+
 ## [0.9.0] - 2026-12-09
 
 A fix for a write answered wrongly when rqlite has more than one node, and tests that run only against rqlite clusters.

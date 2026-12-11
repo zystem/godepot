@@ -2,7 +2,7 @@
 # /var/lib/godepot is there, owned by the user of the program, so that a volume mounted on it can be written.
 # The program is built on the machine that builds the image, for the machine the image is for (no emulation): `docker buildx build --platform linux/amd64,linux/arm64`.
 # renovate: datasource=docker depName=golang
-ARG GO_VERSION=1.26.11
+ARG GO_VERSION=1.26.12
 # renovate: datasource=docker depName=gcr.io/distroless/static
 ARG RUNTIME_TAG=nonroot
 

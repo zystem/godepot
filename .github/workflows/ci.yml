@@ -8,7 +8,7 @@ permissions:
   contents: read
 env:
   # renovate: datasource=docker depName=ghcr.io/zystem/blobgate
-  BLOBGATE_IMAGE: ghcr.io/zystem/blobgate:0.17.0
+  BLOBGATE_IMAGE: ghcr.io/zystem/blobgate:0.17.1
 
 jobs:
   test:

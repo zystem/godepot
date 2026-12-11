@@ -40,7 +40,7 @@ docker run -d --name gd-rq -p 4011:4001 rqlite/rqlite -fk -disco-mode=
 docker run -d --name blobgate --network host --read-only --tmpfs /data:rw,mode=1777,size=2g \
   -e BLOBGATE_RQLITE_URL=http://127.0.0.1:4001 -e BLOBGATE_PORT=18090 -e BLOBGATE_SHIM_PORT=0 \
   -e BLOBGATE_TENANTS=godepot=a-godepot-secret-16-chars -e BLOBGATE_ADMIN_TOKEN=an-admin-token-16-chars \
-  -e BLOBGATE_SEAL_KEY=a-seal-key-16-chars-long ghcr.io/zystem/blobgate:0.17.0
+  -e BLOBGATE_SEAL_KEY=a-seal-key-16-chars-long ghcr.io/zystem/blobgate:0.17.1
 sleep 5
 ```
 

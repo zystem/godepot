@@ -3,7 +3,7 @@
 #   a rqlite cluster of three nodes for godepot (127.0.0.1:24801), and a blobgate (127.0.0.1:24803) with a rqlite cluster of its own (127.0.0.1:24802), two nodes that are directories, one store
 #   with dedup "tenant". Each cluster is reached through one address that sends each connection to a ready node in turn, as a Service of Kubernetes does (tools/rqcluster): never a single
 #   rqlite node, which has no forwarding to a leader and no election.
-# blobgate is the image BLOBGATE_IMAGE (for example ghcr.io/zystem/blobgate:0.17.0), or the program BLOBGATE_BIN (or `blobgate` in the PATH).
+# blobgate is the image BLOBGATE_IMAGE (for example ghcr.io/zystem/blobgate:0.17.1), or the program BLOBGATE_BIN (or `blobgate` in the PATH).
 #   eval "$(tools/test/blobgate-stand.sh start)"   starts them, and sets the GODEPOT_* variables the tests read
 #   tools/test/blobgate-stand.sh stop              stops and removes them
 set -euo pipefail
