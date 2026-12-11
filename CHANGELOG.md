@@ -4,6 +4,9 @@ All notable changes. The form is that of [Keep a Changelog](https://keepachangel
 
 ## [Unreleased]
 
+### Added
+* **Web pages for an admin** at `/ui/` (a first part of O8): accounts, tokens, repositories, the audit log and the trash, on the existing API. One HTML file, one script and one style sheet in the program; the token is kept in the page's memory and sent in the `Authorization` header (no cookie, so nothing to forge), under a policy with no inline script or style. A password does not give the admin pages: they need an admin token. Browsing, search and the setup lines of clients are not there yet ([docs/web.md](docs/web.md)).
+
 ## [0.9.0] - 2026-12-09
 
 A fix for a write answered wrongly when rqlite has more than one node, and tests that run only against rqlite clusters.

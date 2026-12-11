@@ -64,7 +64,7 @@ const (
 
 // Handles says whether the address is one of this door's (the rest is for the caller's own mux).
 func Handles(path string) bool {
-	return strings.HasPrefix(path, repoPrefix) || strings.HasPrefix(path, apiPrefix) || path == "/v2" || strings.HasPrefix(path, v2Prefix)
+	return strings.HasPrefix(path, repoPrefix) || strings.HasPrefix(path, apiPrefix) || path == "/v2" || strings.HasPrefix(path, v2Prefix) || path == uiPrefix || strings.HasPrefix(path, uiPrefix+"/")
 }
 
 // ServeHTTP answers a request whose address Handles.
@@ -74,6 +74,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.repository(w, r)
 	case strings.HasPrefix(r.URL.Path, apiPrefix):
 		s.api(w, r)
+	case r.URL.Path == uiPrefix || strings.HasPrefix(r.URL.Path, uiPrefix+"/"):
+		s.ui(w, r)
 	case r.URL.Path == "/v2" || strings.HasPrefix(r.URL.Path, v2Prefix):
 		s.v2(w, r)
 	default:

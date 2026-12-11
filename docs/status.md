@@ -44,6 +44,8 @@ The checks that CI will run, run by hand on 2026-11-17: `gofmt`, `go vet`, stati
 
 A 10 GiB object, 50 to 500 slow readers, 200 000 small objects and `kill -9` of blobgate at five points, against a real blobgate: [step0-probes.md](step0-probes.md). Findings: blobgate's memory is about 10 MiB for each slow download; deleting frees the disk one pass of blobgate later; everything survived the kills; the adapter now tries a call again on 502, 503, 504 and on connection failures.
 
+- **2026-12-10, after 0.9.0: web pages for an admin** (first part of O8, [web.md](web.md)): `/ui/` with accounts, tokens, repositories, audit and trash, on the existing API; strict policy, no cookie, token in memory. Run in a browser pane against a cluster stand (see the page); `TestWebPages`. **Not built:** browsing, search, the setup lines of clients, forms for the settings. **Not run:** a phone, other browsers, HTTPS, long lists.
+
 ## Not built
 
 - **Of step 5:** removing from a proxy's cache and a size limit for it (cleanup is step 7: the cache only grows until then); `merge: true` of a group; the referrers of an upstream; joining fetches across replicas (each replica fetches once); a claim for a name published before step 5 (list its prefix in `claims`); an upstream through an HTTP proxy.
