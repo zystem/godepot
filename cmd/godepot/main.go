@@ -60,6 +60,7 @@ const usage = `usage: godepot <command>
   migrate      bring the schema of the database to the one this program writes, and stop
   check        try the store: a write of unknown length, a link, a range, a listing, a delete
   reconcile    compare the store with the database; with -fix, remove the keys that nothing names
+  verify       check that every live blob of the database has its bytes in the store, and name what is missing; changes nothing (run it after a restore)
   reseal       seal the passwords of the database with the key of another file, made when it is not there: reseal NEWFILE
   reset-seal-key  when the seal key is lost: remove the passwords sealed with it, so that a new key is taken: reset-seal-key -yes
   version      print the version
@@ -69,7 +70,7 @@ The settings are environment variables; docs/configuration.md says each one.
 
 func main() { os.Exit(run(os.Args[1:], os.Getenv, os.Stdout, os.Stderr)) }
 
-// Exit codes: 0 done, 1 failed, 2 wrong use, 3 reconcile found live blobs whose bytes are gone.
+// Exit codes: 0 done, 1 failed, 2 wrong use, 3 reconcile or verify found live blobs whose bytes are gone.
 const (
 	exitFailed  = 1
 	exitUsage   = 2
@@ -91,7 +92,7 @@ func run(args []string, env func(string) string, stdout, stderr io.Writer) int {
 		return 0
 	case "hash-password": // needs no setting and no database: it can be run anywhere
 		return hashPassword(args, stdin, stdout, stderr)
-	case "serve", "validate", "migrate", "check", "reconcile", "new-account", "new-token", "set-password", "reseal", "reset-seal-key":
+	case "serve", "validate", "migrate", "check", "reconcile", "verify", "new-account", "new-token", "set-password", "reseal", "reset-seal-key":
 	default:
 		fmt.Fprintf(stderr, "godepot: no command %q\n\n%s", cmd, usage)
 		return exitUsage
@@ -167,6 +168,10 @@ func run(args []string, env func(string) string, stdout, stderr io.Writer) int {
 	case "reconcile":
 		if rerr = a.start(ctx, false); rerr == nil {
 			return a.reconcile(ctx, !*fix)
+		}
+	case "verify":
+		if rerr = a.start(ctx, false); rerr == nil {
+			return a.verify(ctx)
 		}
 	case "serve":
 		rerr = a.serve(ctx)
@@ -596,6 +601,39 @@ func (a *app) validate(ctx context.Context) error {
 	return nil
 }
 
+// verify checks, from the database to the store, that every live blob has its bytes (with their size), and changes nothing. It is the check to run after a restore of the database or of
+// the store. Exit 0: all there; exit 3 (exitMissing): the first of the missing digests are listed. The keys in the store that nothing names are told, and are not a failure: a restore of an
+// older database leaves them, and `reconcile -fix` removes them when they are older than the grace time.
+func (a *app) verify(ctx context.Context) int {
+	rep, err := a.layer.Reconcile(ctx, true)
+	if err != nil {
+		fmt.Fprintf(a.errOut, "godepot verify: %v\n", err)
+		return exitFailed
+	}
+	fmt.Fprintf(a.out, "checked %d live blobs\n", rep.Checked)
+	if rep.Strays > 0 {
+		fmt.Fprintf(a.out, "%d keys in the store that nothing names (not a failure: `godepot reconcile -fix` removes them once they are older than the grace time)\n", rep.Strays)
+	}
+	if len(rep.Missing) > 0 {
+		a.printMissing(rep.Missing)
+		return exitMissing
+	}
+	fmt.Fprintln(a.out, "every live blob has its bytes in the store")
+	return 0
+}
+
+// printMissing lists the first digests whose bytes are gone.
+func (a *app) printMissing(missing []string) {
+	fmt.Fprintf(a.out, "MISSING: %d live blobs have no bytes in the store (data is lost; restore the store). The first:\n", len(missing))
+	for i, d := range missing {
+		if i == 20 {
+			fmt.Fprintf(a.out, "  ... and %d more\n", len(missing)-20)
+			break
+		}
+		fmt.Fprintf(a.out, "  %s\n", d)
+	}
+}
+
 func (a *app) reconcile(ctx context.Context, dry bool) int {
 	rep, err := a.layer.Reconcile(ctx, dry)
 	if err != nil {
@@ -608,14 +646,7 @@ func (a *app) reconcile(ctx context.Context, dry bool) int {
 	}
 	fmt.Fprintf(a.out, "checked %d live blobs\n%s %d keys that nothing names\n", rep.Checked, mode, rep.Strays)
 	if len(rep.Missing) > 0 {
-		fmt.Fprintf(a.out, "MISSING: %d live blobs have no bytes in the store (data is lost; restore the store). The first:\n", len(rep.Missing))
-		for i, d := range rep.Missing {
-			if i == 20 {
-				fmt.Fprintf(a.out, "  ... and %d more\n", len(rep.Missing)-20)
-				break
-			}
-			fmt.Fprintf(a.out, "  %s\n", d)
-		}
+		a.printMissing(rep.Missing)
 		return exitMissing
 	}
 	return 0
