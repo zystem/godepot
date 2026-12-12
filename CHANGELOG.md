@@ -4,6 +4,9 @@ All notable changes. The form is that of [Keep a Changelog](https://keepachangel
 
 ## [Unreleased]
 
+### Changed
+* Tested against blobgate 0.18.0: CI, the test stand and the README use its image, and the client library `github.com/zystem/blobgate` is 0.18.0. Nothing in godepot changes. 0.18.0 adds the sealing of the stores' secrets by hsmgate on the blobgate side, off by default. `golang.org/x/net` is no longer needed by the module and leaves `go.mod`.
+
 ## [0.9.1] - 2026-12-12
 
 A rebuild with a fixed Go, and the first web pages for an admin.

@@ -7,7 +7,7 @@ The tests that matter need a real rqlite cluster, and some a real blobgate. With
 The stand needs Docker and Go.
 
 ```bash
-BLOBGATE_IMAGE=ghcr.io/zystem/blobgate:0.17.1 tools/test/blobgate-stand.sh start
+BLOBGATE_IMAGE=ghcr.io/zystem/blobgate:0.18.0 tools/test/blobgate-stand.sh start
 ```
 
 ```
@@ -21,7 +21,7 @@ export GODEPOT_RQLITE_URL=http://127.0.0.1:24801 GODEPOT_BLOBGATE_URL=http://127
 It starts two rqlite clusters of three nodes each (for godepot on `127.0.0.1:24801`, for blobgate on `:24802`) and a blobgate on `:24803` with two directories for nodes and one store with `dedup: "tenant"`, and prints the `export` lines that the tests read. Each cluster is reached through one address that sends each connection to a ready node in turn (its `/readyz`), as a Service of Kubernetes does, so most calls reach a follower and go through its forwarding to the leader. `tools/rqcluster` does that; it is built and started by the stand, and removes its containers when it is stopped. Take the lines into your shell:
 
 ```bash
-eval "$(BLOBGATE_IMAGE=ghcr.io/zystem/blobgate:0.17.1 tools/test/blobgate-stand.sh start)"
+eval "$(BLOBGATE_IMAGE=ghcr.io/zystem/blobgate:0.18.0 tools/test/blobgate-stand.sh start)"
 go test -race -count=1 -p 1 ./...
 tools/test/blobgate-stand.sh stop
 ```
