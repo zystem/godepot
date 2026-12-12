@@ -29,3 +29,5 @@ A tag is not moved: a release that is wrong is replaced by the next version.
 2026-12-08: the workflow, for `v0.8.0`, passed (`ci` and `publish`); the first run of the fixed script in the workflow. On 2026-12-09 what it published was checked as [verifying-releases.md](verifying-releases.md) says: both programs are stamped as unchanged, and both archives, made again from the tag, are byte for byte the same as the published ones. **Not run:** a tag with a suffix, a version from 1.0 on (`latest`).
 
 2026-12-10: the workflow, for `v0.9.0` (tag on `ae3cd9d`, published 2026-12-09T23:13:51Z), passed; what it published was checked as [verifying-releases.md](verifying-releases.md) says (every check passed; both archives made again from the tag are byte for byte the same as the published ones).
+
+2026-12-12: the workflow, for `v0.9.1` (tag on `4757a32`, published 2026-12-12T10:05:51Z), passed (`ci` and `publish`); what it published was checked as [verifying-releases.md](verifying-releases.md) says (every check passed; both archives made again from the tag are byte for byte the same as the published ones).
