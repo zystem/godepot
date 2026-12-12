@@ -26,7 +26,7 @@ go test -race -count=1 -p 1 ./...
 tools/test/blobgate-stand.sh stop
 ```
 
-`TestRqliteLeaderIsKilled` (in `cmd/godepot`) starts a third cluster of its own, writes files from eight clients, kills the leader with `docker kill` after two seconds and goes on for eight more. Every write answered `201` must read back with its bytes, and every answer must be `201` or `503`. It takes about 22 seconds.
+`TestRqliteLeaderIsKilled` (in `cmd/godepot`) starts a third cluster of its own, writes files from eight clients, kills the leader with `docker kill` after two seconds, waits for the first write acknowledged after that (up to 20 seconds; the call that was on its way to the dead leader is given up after 5 seconds and sent again, and a call as a whole after 15), and goes on for three more. Every write answered `201` must read back with its bytes, and every answer must be `201` or `503`. It takes 16 to 29 seconds (five runs on 2026-12-12 on one workstation).
 
 `-p 1` is **required**: the packages share one database, and each test drops and makes the tables, so two packages at once break each other.
 
