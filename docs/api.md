@@ -1,6 +1,6 @@
 # The API, the headers of a client, and the audit log
 
-Reference. Every call of `/api/v1/`, how a client sends its token, and the fields of the audit log. Why it is so: [access.md](access.md). The requests that read and write files are in [raw.md](raw.md). Checked by tests with a real rqlite (`internal/server/api_test.go`) and by the program run against a real blobgate (`cmd/godepot/raw_test.go`).
+Reference. The web pages ([web.md](web.md)) use only these calls. Every call of `/api/v1/`, how a client sends its token, and the fields of the audit log. Why it is so: [access.md](access.md). The requests that read and write files are in [raw.md](raw.md). Checked by tests with a real rqlite (`internal/server/api_test.go`) and by the program run against a real blobgate (`cmd/godepot/raw_test.go`).
 
 ## The first account
 

@@ -14,6 +14,7 @@ Each page is of one kind: **tutorial** (one path that works), **how-to** (one ta
 | [users-file.md](users-file.md) | reference | accounts, password hashes and rights in a YAML file |
 | [settings.md](settings.md) | reference | repositories, grants, trusts, the directory |
 | [api.md](api.md) | reference | the API and the audit log |
+| [web.md](web.md) | reference | the web pages at `/ui/` (admin pages), and what protects them |
 | [metrics.md](metrics.md) | reference | the metrics |
 | [raw.md](raw.md), [oci.md](oci.md), [gomod.md](gomod.md), [pypi.md](pypi.md), [npm.md](npm.md), [maven.md](maven.md) | reference | the requests of each format |
 | [proxy.md](proxy.md) | reference | how proxy and group repositories behave |
