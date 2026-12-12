@@ -4,6 +4,12 @@ All notable changes. The form is that of [Keep a Changelog](https://keepachangel
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-12
+
+A rebuild with a fixed Go, and the first web pages for an admin.
+
+**To upgrade from 0.9.0:** nothing is stored differently (the schema stays at 10); replace the image. Update soon: Go 1.26.11 of 0.9.0 has five known vulnerabilities in `net/http` and `mime/multipart` that the program calls (see Security).
+
 ### Security
 * Built with Go 1.26.12 (the Dockerfile, `go.mod`), which fixes GO-2026-7037, 7039, 7049, 7051 and 7052 in `net/http` and `mime/multipart` of the standard library: govulncheck found them in code that godepot calls (`internal/upstream`, `internal/metrics`, `internal/pypi/upload.go`), and CI was red on them. `golang.org/x/net` is 0.64.0 and `golang.org/x/crypto` 0.60.0.
 
