@@ -26,22 +26,27 @@ import (
 //
 // The mark: the first statement of every list writes a row of its own into exec_marks, with an id that is new for the list, and after each statement of the list the number of rows it changed
 // is added to that row. The row is written with the list or not at all. A second try of the same list is refused by the unique id at its first statement, before any statement of the list
-// runs, and the numbers are read from the row. A list that gets no answer is sent again for up to RetryFor: the mark makes that safe too.
+// runs, and the numbers are read from the row. A list that gets no answer is sent again for up to RetryFor: the mark makes that safe too. A try that is not answered within TryTimeout is given
+// up and the list is sent again, so a call that went to a leader that has just died (and waits for the timeout of rqlite) is not waited for to its end: the abandoned try may still be applied
+// by the leader later, and then it is the one that the mark lets through and the new try is the one that is refused (or the other way round), never both.
 type Rqlite struct {
 	base  string
 	http  *http.Client
-	ready atomic.Bool  // exec_marks is there
-	execs atomic.Int64 // lists sent; old marks are removed with every markSweep-th
+	try   time.Duration // the most one try may take (TryTimeout; shorter in tests)
+	ready atomic.Bool   // exec_marks is there
+	execs atomic.Int64  // lists sent; old marks are removed with every markSweep-th
 }
 
 const (
-	// CallTimeout is the most one call to the database may take.
+	// CallTimeout is the most one call to the database may take, all its tries together.
 	CallTimeout = 15 * time.Second
-	// forwardTimeout is what rqlite is given for a call that its node sends on to the leader (`timeout`; rqlite's own default is 30 s): less than CallTimeout, so that rqlite says why first.
-	forwardTimeout = "12s"
-	// RetryFor is how long a call that failed is sent again: about an election of rqlite (its election timeout is 1 s by default; blobgate measured 1.8 to 2.4 s).
+	// TryTimeout is the most one try of a call may take. A call that was sent to a leader that had just been killed may get no answer until the timeout that rqlite is given for it (12 s
+	// before, which was the whole of what a client waited); the call is given up after this and sent again, to the new leader.
+	TryTimeout = 5 * time.Second
+	// RetryFor is how long a call that failed is sent again: about an election of rqlite (its election timeout is 1 s by default; blobgate measured 1.8 to 2.4 s). The time of a try that was
+	// given up for TryTimeout does not count in it (it was not an answer), but all the tries together stay within CallTimeout.
 	RetryFor = 3 * time.Second
-	// markLife is how long a mark is kept: far longer than any try of its list can come (a try is given up after CallTimeout).
+	// markLife is how long a mark is kept: far longer than any try of its list can come (a call is given up after CallTimeout, and a try of it that was given up may still be applied by the leader a little later).
 	markLife = time.Hour
 	// markSweep: every so many lists, the marks older than markLife are removed.
 	markSweep = 256
@@ -58,7 +63,7 @@ func Retries() int64 { return retries.Load() }
 func NewRqlite(base string) *Rqlite {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.DialContext = (&net.Dialer{Timeout: 2 * time.Second, KeepAlive: 30 * time.Second}).DialContext
-	return &Rqlite{base: strings.TrimRight(base, "/"), http: &http.Client{Timeout: CallTimeout, Transport: tr}}
+	return &Rqlite{base: strings.TrimRight(base, "/"), http: &http.Client{Timeout: CallTimeout, Transport: tr}, try: TryTimeout}
 }
 
 // refusals are the beginnings of the errors with which SQLite says that the data, not the database, refuse a statement.
@@ -73,6 +78,8 @@ type answer struct {
 
 // once sends the statements one time.
 func (c *Rqlite) once(ctx context.Context, url string, body []byte) (answer, error) {
+	ctx, cancel := context.WithTimeout(ctx, c.try)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		return answer{}, err
@@ -129,11 +136,18 @@ func (c *Rqlite) post(ctx context.Context, path string, stmts []Stmt) (answer, e
 	if strings.Contains(path, "?") {
 		sep = "&"
 	}
-	url := c.base + path + sep + "timeout=" + forwardTimeout
-	start, pause := time.Now(), 100*time.Millisecond
+	// what rqlite is given for a call that its node sends on to the leader (`timeout`; its own default is 30 s): less than a try, so that rqlite says why first
+	url := c.base + path + sep + "timeout=" + (c.try * 4 / 5).String()
+	ctx, cancel := context.WithTimeout(ctx, CallTimeout)
+	defer cancel()
+	start, pause, given := time.Now(), 100*time.Millisecond, time.Duration(0) // given: the time of the tries that were given up for TryTimeout
 	for {
+		t0 := time.Now()
 		a, err := c.once(ctx, url, body)
-		if err == nil || ctx.Err() != nil || time.Since(start)+pause > RetryFor {
+		if err != nil && time.Since(t0) >= c.try {
+			given += time.Since(t0)
+		}
+		if err == nil || ctx.Err() != nil || time.Since(start)-given+pause > RetryFor {
 			if err != nil {
 				return answer{}, &Unavailable{err.Error()}
 			}
