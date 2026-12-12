@@ -116,7 +116,15 @@ func TestRqliteLeaderIsKilled(t *testing.T) {
 		t.Fatal(err)
 	}
 	killed.Store(true)
-	time.Sleep(8 * time.Second)
+	// A call that was on its way to the dead leader may wait for the forward timeout of rqlite (12 s) or for meta.CallTimeout (15 s) before it is answered, so the first
+	// acknowledged write after the kill is waited for up to 20 s, not for a time chosen by guess; the writers then go on for 3 s more.
+	const firstAck = 20 * time.Second
+	for waited := time.Duration(0); afterAck.Load() == 0 && waited < firstAck; waited += 100 * time.Millisecond {
+		time.Sleep(100 * time.Millisecond)
+	}
+	if afterAck.Load() > 0 {
+		time.Sleep(3 * time.Second)
+	}
 	halt.Store(true)
 	wg.Wait()
 
@@ -125,7 +133,7 @@ func TestRqliteLeaderIsKilled(t *testing.T) {
 		t.Errorf("an answer that is not documented: %s", w)
 	}
 	if afterAck.Load() == 0 {
-		t.Fatal("no write was acknowledged after the leader was killed: the cluster did not get a new leader, or the test saw nothing")
+		t.Fatal("no write was acknowledged in 20 s after the leader was killed: the cluster did not get a new leader, or the test saw nothing")
 	}
 	// every acknowledged file is there, with its bytes
 	lost := 0
