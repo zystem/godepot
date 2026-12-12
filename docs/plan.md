@@ -36,6 +36,79 @@ Tier 2 formats NuGet and Cargo, and tier 3, come after 1.0, one per release, eac
 
 The order inside the plan follows the risk: the steps that can show the design wrong (0, 2, 4, 5) come first, and the formats that only add work come after.
 
+## Secrets behind hsmgate (a plan of 2026-12-12, nothing built)
+
+**What was and was not done.** On 2026-12-12 the code of godepot was read for where a sealed secret is opened, and blobgate 0.18.0's page on its modes (`docs/hsmgate.md` there, read only). Nothing was written in code and nothing was run.
+
+**Decided by the user on 2026-12-12:** only the mode that seals each secret in hsmgate (`hsmgate-rows`; blobgate's `hsmgate-key` is for a program with very many stores, and godepot has a handful of secrets and one tenant), and a sealed form of `GODEPOT_BLOBGATE_SECRET`. The key in a file stays as the mode `local`, the default.
+
+### Where a secret is opened today
+
+| Secret | Kept | Opened by | How often |
+|---|---|---|---|
+| `upstream/<repository>` (a password or a token of a proxy repository) | the database, sealed with the seal key | `Pool.fromDB`, `internal/upstream/pool.go` | at most once in 5 seconds for each repository (`storedFor`), and only while the repository is used; at the next request after a change (`Forgot`) |
+| `ldap` (the password of the directory's service account) | the database, sealed | `Server.ldapConfig`, `internal/server/ldap.go` | **at each use, with no cache**: each login of a directory account and each check of the directory |
+| `GODEPOT_BLOBGATE_SECRET` (the secret of godepot's tenant at blobgate) | the environment or `_FILE`, **never the database**; `cmd/godepot/config.go` | read once at start, `blobgate.New` | kept in memory; sent with every call to blobgate |
+
+`Store.Get` has no other caller. `Set`, `List`, `Delete`, `Reseal` and `Reset` are called from the credentials API and the commands.
+
+What follows from it:
+
+* **The row is read as today** (an upstream credential at most once in 5 seconds for each repository; the directory password at each login), and **hsmgate is asked only when the ciphertext in the row is not the one that was opened last** (decided by the user's question on 2026-12-12). The memory keeps the pair (ciphertext, opened value); the same ciphertext is the same value, so the opened value is current whatever the time. A new password, a `reseal` or a move to another mode changes the ciphertext and is opened once. No hash of the password is kept anywhere: a hash of a weak password is a help to a guess; the ciphertext is in the database already. If the same password is sealed again the ciphertext differs and costs one more call, which does no harm.
+* **No cache with a lifetime is needed** for this. The opened password stays in memory while the row does not change; it has to be in memory to be sent to the upstream or the directory in any case.
+* **`GODEPOT_BLOBGATE_SECRET` is used on every call to blobgate**, so a call to hsmgate for each use is out of the question. It is opened **once at start** and kept, as blobgate does with its seal key in `hsmgate-key`. It does not go into the database: blobgate must be reachable with it before anything else, and it is the first thing the program needs.
+
+### What is built
+
+1. **A client of hsmgate, from `github.com/zystem/hsmgate/client`** (proposed by the user on 2026-12-12; no second client is written). The code is blobgate 0.18.0's `internal/hsmgate`, stdlib only: `Config`, `New`, `Encrypt(ctx, aad, plain)`, `Decrypt(ctx, aad, ciphertext)`, `Close`, `Error{Status, Messages, Retryable}`, `Transient`. The proposal, sent to the sessions of hsmgate and of blobgate on 2026-12-12: a module of its own inside hsmgate's repository (its own `go.mod` and no dependency, so that the pkcs11, protobuf and yaml requirements of hsmgate's root module do not enter the `go.mod` of its users), tag `client/v0.1.0`, a promise not to break the API, its tests run against hsmgate's real server in its CI; blobgate then imports it in place of its own copy. **Not decided** (the answer comes from those sessions): the path, the tag, who moves the code. The work waits for the first tag.
+2. **A sealer in `internal/seal`:** `seal.Store` takes a sealer, the local key (as now) or hsmgate. The context of a row is `godepot/seal/v1|<name>`: the name is already part of what is sealed today, so a row copied under another name does not open.
+3. **A mode kept in the database,** as the check value of the key is today: a replica in another mode stops and says so. `godepot reseal -to hsmgate-rows|local` moves the rows, opens what it wrote, and writes only if the row has not changed meanwhile; `-dry-run`. During the move the seal key file is still given, as with blobgate.
+4. **When hsmgate does not answer, as in blobgate** (decided by the user on 2026-12-12): at start the program waits two minutes and stops. What is open keeps working for as long as its row does not change, because only a changed ciphertext is sent to hsmgate (above). A credential that has to be opened and is not (the first request after a start, a new repository, a credential changed or given just now, a `reseal`) is answered with `503` and the code `seal_unavailable`, and hsmgate is not asked again for 3 seconds. The old value of a changed credential is **not** used in its place. Giving a new credential with the API needs hsmgate. `/readyz` does not go red for it (to be decided: a replica that cannot reach hsmgate is still serving what it has in its cache).
+5. **The sealed tenant secret:** `GODEPOT_BLOBGATE_SECRET_SEALED` (or `_FILE`), a ciphertext of hsmgate in the context `godepot/blobgate-secret/v1|<tenant>`; setting it together with the plain secret is an error (which one is meant is not for the program to guess). The command `godepot seal-blobgate-secret` reads the secret from the standard input, prints the ciphertext, and prints it only after opening it again and getting the same secret. It works with the mode `local` too: hsmgate is then used for this one value.
+6. **The settings:** `GODEPOT_SEAL_MODE` (`local` default, `hsmgate-rows`), `GODEPOT_HSMGATE_URL`, `_KEY`, `_CA`, `_CERT`, `_KEYFILE`, each with its line in [configuration.md](configuration.md) (what is required, the default, restart or not), and the new page `hsmgate.md` (how-to) with [secrets.md](secrets.md), [threat-model.md](threat-model.md), the changelog and [status.md](status.md) in the same change.
+
+### Proof
+
+* Against a stand-in of hsmgate: a seal and an open; a final answer is not repeated and a retryable one is, up to the number of tries; the opened value kept for as long as the ciphertext is the same (one call for many requests, none while nothing changed, one for a changed row); `503 seal_unavailable` and the 3-second pause; a replica in the wrong mode stops; `reseal` in both directions, a dry run, a second run that changes nothing.
+* Against the real hsmgate (`hsmgate dev`, a software token): a proxy repository with a sealed credential reads its upstream; a login of a directory account against the false directory; `reseal` there and back with the rows read by a program that has no seal key file at all; hsmgate stopped, then the credential that is open goes on working and a changed or new one is refused with `503`; a program started with only `GODEPOT_BLOBGATE_SECRET_SEALED` writes and reads a file through blobgate.
+* **Not to be run in the first release, and said so in the page:** a card or an HSM behind hsmgate, Kubernetes, a change of the version of the key (`rewrap`), several replicas that move the rows at once, a secret near the 8 KiB limit of hsmgate (a password is far below it).
+
+### To decide before the code
+
+1. **The rotation of the tenant secret:** whether blobgate takes a new tenant secret with no stop, and so whether a new sealed value needs a restart of godepot (it does, in this plan). Not read yet.
+
+## A mode with no blobgate: S3 only (a plan of 2026-12-12, nothing built)
+
+**What was and was not done.** Asked for by the user on 2026-12-12. The code was read for what the blob layer asks of its store; nothing was written or run.
+
+**What the layer asks.** `blob.Store` has five calls (`internal/blob/blob.go`): `Put`, `Link`, `Get` (a range), `Delete`, `List` (a prefix). `internal/blobgate` is the one implementation and `cmd/godepot/main.go` makes it from `GODEPOT_BLOBGATE_*`. Keys are `uploads/<id>` while a file comes in and `blobs/sha256/<ab>/<digest>/<token>` once it has a digest. The database already keeps one row for each digest (`blobs`), so two files with the same bytes are one blob there, whatever the store does.
+
+| Call | In S3 |
+|---|---|
+| `Put` | `PutObject`; for a body of unknown length or over a limit, a multipart upload with parts of 8 MiB, aborted when the body fails |
+| `Get` | `GetObject` with `Range` |
+| `Delete` | `DeleteObject` (a key that is not there is no error in S3, as asked) |
+| `List` | `ListObjectsV2` by prefix, with the size and `LastModified` of each key |
+| `Link` | **does not fit as it is** (below) |
+
+**The one call that changes: `Link`.** In blobgate `Link(key, digest, size)` makes the blob's key hold bytes that blobgate already keeps under that digest (its deduplication per tenant). S3 has no index of digests: the bytes are known only by the key they were written to. In S3 the layer must say where they are, so the interface becomes `Link(ctx, key, from, sha256hex, size)`, where `from` is the staging key (`uploads/<id>`): the S3 store makes `CopyObject` from `from` to `key` (a copy over 5 GiB needs `UploadPartCopy`), and the layer then buries the staging key as it does today. The blobgate store ignores `from`. The test store in memory gets the same change. The size check stays: a copy that does not have the size is `false`, as now.
+
+**What blobgate gave that S3 alone does not, and what takes its place:**
+
+* **Copies on several nodes and repair:** the durability of the S3 service (its own copies or erasure coding). godepot does not mirror.
+* **Bytes read back and checked:** the layer already hashes the body while it is written (`ErrDigest`); S3 gets `x-amz-checksum-sha256` where the service supports it. A background check of stored bytes is blobgate's repair and is **not** in this mode; to be said in the page.
+* **A lease so that one replica collects:** godepot has its own lease in the database (`lease`), not blobgate's.
+* **Quotas, tenants, the status page, dedup per tenant:** none. One godepot is one bucket (a prefix inside it may be given).
+* **Backup:** the backup of the bucket (versioning with a lifecycle, or a copy in another bucket) and the backup of the database. The two moments still differ: an older database over newer blobs is safe (the strays wait the grace time), a **newer database over older blobs is not**; to be written in the backup page, which does not exist yet.
+
+**The settings:** `GODEPOT_STORE=blobgate` (default, as today) or `s3`; for `s3`: `GODEPOT_S3_ENDPOINT`, `_REGION`, `_BUCKET`, `_PREFIX`, `_PATH_STYLE`, and the credentials (`GODEPOT_S3_ACCESS_KEY`, `GODEPOT_S3_SECRET_KEY`, each with `_FILE`; the secret key is a candidate for the sealed form of the section above). `GODEPOT_BLOBGATE_*` are refused when the mode is `s3`, and the other way round: no half-set mode. Each with its line in [configuration.md](configuration.md).
+
+**The S3 client: `aws-sdk-go-v2/service/s3`, without `config`** (decided by the user on 2026-12-12). The session of blobgate answered the same day that it has no client to publish (its S3 nodes use the S3 backend of rclone, its S3 door is a server). On 2026-12-12 `aws-sdk-go-v2/service/s3` v1.118.1 and `minio-go/v7` v7.4.1 were built into a test program with the calls the mode needs (put, ranged get, delete, list, copy, the multipart calls, and for the SDK the multipart copy): the program that does nothing but `net/http` is 5.36 MiB, with the SDK 7.78 MiB (+2.42 MiB, the operations that are not called are dropped by the linker), with minio-go 7.53 MiB (+2.17 MiB); the SDK adds 12 modules to `go.mod`, minio-go 18. rclone as a library (about 270 lines of `go.mod`, and it uses the SDK itself), `aws-sdk-go` v1 (out of support) and go-ceph (cgo, not S3) were set aside. The package `config` (the chain of providers: IMDS, SSO, profiles) is **not** imported: the keys are given with the settings of this mode (`credentials.NewStaticCredentialsProvider`), so a godepot in AWS does not take a role from the instance (said in the page). The cost: 12 more modules in `go.mod`, which dependency review and govulncheck see whether the mode is used or not; the gain: the calls are ready, and the SDK is the client that Ceph RGW, MinIO and AWS are tested against most. **Not run:** the SDK against Ceph RGW or MinIO, and the built godepot with it (the sizes above are of a test program).
+
+**Not known yet:** whether the services we mean (Ceph RGW, MinIO, AWS) all give `x-amz-checksum-sha256` and `UploadPartCopy`; how a bucket with versioning on behaves (blobgate has refused such a bucket when a store is registered since 0.16.0).
+
+**Proof:** the blob layer's own tests (a crash at every step, the collector against pushes, 10 000 races) run over the S3 store too, as they run over the memory store and blobgate; then the whole suite of the program against a real S3 (Ceph RGW, MinIO) with the replicas of the cluster stand; a 10 GiB layer within the memory limit; the object that is killed in the middle of a multipart upload leaves nothing that the collector cannot name. **Not to be run in the first release, and said so:** AWS, a bucket with versioning, a store that fails in the middle of `CopyObject` of a part.
+
 ## The traps, and the way round each
 
 "Seen" says how the statement is known: **checked** means read in the vendor's own pages or a search of them on 2026-11-16; **memory** means known from use and reading before, not checked again for this page (check it before quoting it elsewhere). Nothing was reproduced on a running Nexus, Artifactory or Harbor.
