@@ -272,9 +272,14 @@ func TestReconcileSaysWhenDataIsLost(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.db.Exec(ctx, meta.S(`DELETE FROM blobs WHERE digest = ?`, digest))
-	code, out, _ := runCmd("reconcile")
-	if code != exitMissing || !strings.Contains(out, "MISSING: 1 live blobs") || !strings.Contains(out, digest) {
-		t.Fatalf("%d %q", code, out)
+	for _, cmd := range []string{"reconcile", "verify"} {
+		code, out, _ := runCmd(cmd)
+		if code != exitMissing || !strings.Contains(out, "MISSING: 1 live blobs") || !strings.Contains(out, digest) {
+			t.Fatalf("%s: %d %q", cmd, code, out)
+		}
+	}
+	if code, _, errs := runCmd("verify", "-fix"); code != exitUsage || !strings.Contains(errs, "-fix is for reconcile") {
+		t.Fatalf("verify -fix: %d %q", code, errs)
 	}
 }
 

@@ -4,6 +4,10 @@ All notable changes. The form is that of [Keep a Changelog](https://keepachangel
 
 ## [Unreleased]
 
+### Added
+* **`godepot verify`**: after a restore, checks that every live blob of the database has its key in the store with its size, and changes nothing. Exit 0, or 3 with the first 20 missing digests ([docs/backup.md](docs/backup.md)). `reconcile` did the same check with the removal of strays added; `verify` is the name of spec O6 and cannot remove anything (`-fix` is refused).
+* **[docs/backup.md](docs/backup.md)**: how to copy the database with rqlite's own `/db/backup`, put it into an empty cluster with `/db/load`, what the seal key file must be, and the two orders of the moments (an older database over newer blobs is safe; a newer database over older blobs loses data and `verify` names it). Run by a new test, `TestBackupAndRestoreOfTheDatabase`.
+
 ### Changed
 * **A call to rqlite that gets no answer is given up after 5 seconds and sent again**, instead of being waited for up to 12 to 15 seconds. When the leader of rqlite was killed, a call that had gone to it could wait for the whole timeout of rqlite before the client saw `503`; now it is sent again to the new leader after one try. A list is still applied once at most (the mark of each list refuses a second try); a try that was given up may be applied by the old leader a little later, and then the new try is the one that is refused, and the caller gets the answer of the one that was applied. A call is still given up after 15 seconds in all, and the time of the retries after a quick failure is still 3 seconds.
 
