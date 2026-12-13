@@ -1,0 +1,8 @@
+godepot {{ .Chart.AppVersion }} is installed as {{ include "godepot.fullname" . }}.
+
+The Service is {{ include "godepot.fullname" . }}.{{ .Release.Namespace }}:{{ .Values.config.port }}, {{ if .Values.tls.existingSecret }}HTTPS{{ else }}plain HTTP: tokens and passwords go in the clear inside the cluster{{ end }}.
+It has no repository and no account yet: make the first admin account and its token with the commands of the program (docs/configuration.md), for example
+
+  kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "godepot.fullname" . }} -- /godepot new-account admin -admin
+
+{{ if eq (int .Values.replicas) 1 }}One replica: no second one takes over the background work when it is down.{{ end }}

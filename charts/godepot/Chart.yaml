@@ -1,0 +1,11 @@
+apiVersion: v2
+name: godepot
+description: A repository manager on top of blobgate - hosted, proxy and group repositories of several formats, bytes kept once by digest. A Deployment with no volume; its records are in rqlite and its bytes in blobgate.
+type: application
+# version and appVersion are made from the tag when a release is published (.github/workflows/release.yml); these are what a chart made by hand carries
+version: 0.0.0-dev
+appVersion: "dev"
+home: https://github.com/zystem/godepot
+sources:
+  - https://github.com/zystem/godepot
+keywords: [repository, artifacts, registry, proxy, ci]

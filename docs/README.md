@@ -9,6 +9,7 @@ Each page is of one kind: **tutorial** (one path that works), **how-to** (one ta
 | [ci-jobs.md](ci-jobs.md) | how-to | publish from CI with no stored secret |
 | [ldap.md](ldap.md) | how-to | log in with LDAP or Active Directory |
 | [secrets.md](secrets.md) | how-to | the passwords of upstreams and the directory, and the seal key: give, move, lose |
+| [install-kubernetes.md](install-kubernetes.md) | how-to | install in a cluster with the chart: rqlite, blobgate, two replicas |
 | [backup.md](backup.md) | how-to | back up the database and put it back; `godepot verify` |
 | [tls.md](tls.md) | how-to | serve HTTPS, or not |
 | [configuration.md](configuration.md) | reference | settings, commands, exit codes |

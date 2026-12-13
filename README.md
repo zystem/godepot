@@ -29,6 +29,18 @@ Do not use it when one format on one disk is enough (a plain registry, or a stat
          rqlite                 blobgate ──rclone──▶ nodes (S3, SFTP, WebDAV, FTP, a disk)
 ```
 
+## Install in a cluster
+
+godepot runs as two replicas with no disk. It needs **its own cluster of rqlite** (three nodes, `-fk`) and a **blobgate** with a store that can link (`dedup: "tenant"`); [docs/install-kubernetes.md](docs/install-kubernetes.md) makes both, step by step, with what each command prints. With them there, and a Secret `godepot` that holds the tenant's secret and the seal key (`kubectl create secret generic godepot --from-file=blobgateSecret=… --from-file=sealKey=…`):
+
+```bash
+helm -n godepot upgrade --install godepot charts/godepot \
+  --set image.tag=0.9.1 --set existingSecret=godepot --set rqliteUrl=http://rqlite:4001 \
+  --set blobgate.url=http://blobgate:18090 --set blobgate.tenant=godepot
+```
+
+That is the chart from a clone of this repository, **run on 2026-12-13** (both replicas ready, an account, a repository, a file written and read; the page says what was not run). **The chart is not published yet:** the release after 0.9.1 will push it to `oci://ghcr.io/zystem/charts/godepot`, signed like the image, and then `helm upgrade --install godepot oci://ghcr.io/zystem/charts/godepot --version <version> …` takes the place of `charts/godepot` (use `--dry-run=server` first, to see what would be made). The way to try it on a laptop with Docker only is the next section: it is for development, not for a cluster.
+
 ## Try it (a few minutes, Docker only)
 
 This starts a real blobgate and godepot, makes an account and a token, and writes, reads and lists a file with `curl`. It needs nothing but Docker.
@@ -169,7 +181,7 @@ Run on 2026-11-29 with the image of this repository and blobgate 0.6.1, on 2026-
 | the archive of a [release](https://github.com/zystem/godepot/releases) | production without containers | the program for linux/amd64 and linux/arm64, signed, from 0.7.1 |
 | `docker build .` | tests, the try-it | a static program in an image with no shell, user 65532, a read-only root; the one thing written to a disk is the seal key, on a volume at `/var/lib/godepot` |
 | `go build ./cmd/godepot` (Go 1.26) | a workstation, changes | |
-| a chart | production | **not built yet** |
+| `helm upgrade --install godepot charts/godepot` | a cluster | the chart of this repository, run on 2026-12-13; its published form (`oci://ghcr.io/zystem/charts/godepot`) comes with the next release: [docs/install-kubernetes.md](docs/install-kubernetes.md) |
 
 ## Words
 
@@ -191,6 +203,7 @@ Run on 2026-11-29 with the image of this repository and blobgate 0.6.1, on 2026-
 | know how bytes are kept, and what a crash leaves | [docs/blob-layer.md](docs/blob-layer.md) |
 | set it up | [docs/configuration.md](docs/configuration.md) (every setting, command and exit code), [docs/settings.md](docs/settings.md) (repositories and grants) |
 | connect | [docs/users-file.md](docs/users-file.md) (accounts in a YAML file), [docs/tls.md](docs/tls.md) (HTTPS, or plain HTTP inside), [docs/proxy-howto.md](docs/proxy-howto.md) (Docker Hub and your own images behind one address), [docs/oci-clients.md](docs/oci-clients.md) (`helm`, `oras`, `crane`, `skopeo`, `cosign` against the format `oci`), [docs/oci.md](docs/oci.md) (every request of it), [docs/raw.md](docs/raw.md) (the format `raw`), [docs/gomod.md](docs/gomod.md), [docs/pypi.md](docs/pypi.md), [docs/npm.md](docs/npm.md), [docs/maven.md](docs/maven.md) (the formats `go`, `pypi`, `npm`, `maven`), [docs/api.md](docs/api.md) (tokens, the API, the audit log), [docs/ci-jobs.md](docs/ci-jobs.md) (publish from CI with no stored secret), [docs/ldap.md](docs/ldap.md) (log in with LDAP or Active Directory), [docs/access.md](docs/access.md) (how it works and why) |
+| install in a cluster | [docs/install-kubernetes.md](docs/install-kubernetes.md) (rqlite, blobgate, the chart, two replicas, HTTPS) |
 | back it up, and put it back | [docs/backup.md](docs/backup.md) (the database, the seal key, the two moments, `godepot verify`) |
 | watch it | [docs/metrics.md](docs/metrics.md) |
 | report a bug, ask, contribute | [issues](https://github.com/zystem/godepot/issues), [CONTRIBUTING.md](CONTRIBUTING.md), [GOVERNANCE.md](GOVERNANCE.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) |

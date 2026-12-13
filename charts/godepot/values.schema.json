@@ -1,0 +1,38 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "required": ["rqliteUrl", "blobgate"],
+  "properties": {
+    "replicas": {"type": "integer", "minimum": 1},
+    "rqliteUrl": {"type": "string", "pattern": "^https?://.+"},
+    "blobgate": {
+      "type": "object",
+      "required": ["url", "tenant"],
+      "properties": {
+        "url": {"type": "string", "pattern": "^https?://.+"},
+        "tenant": {"type": "string", "minLength": 1},
+        "store": {"type": "string"}
+      }
+    },
+    "existingSecret": {"type": "string"},
+    "secrets": {
+      "type": "object",
+      "properties": {
+        "blobgateSecret": {"type": "string"},
+        "sealKey": {"type": "string"}
+      }
+    },
+    "config": {
+      "type": "object",
+      "properties": {
+        "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "metricsPort": {"type": "integer", "minimum": 0, "maximum": 65535},
+        "graceSeconds": {"type": "integer", "minimum": 0},
+        "uploadTtlSeconds": {"type": "integer", "minimum": 0},
+        "collectSeconds": {"type": "integer", "minimum": 0},
+        "collectBatch": {"type": "integer", "minimum": 0},
+        "leaseSeconds": {"type": "integer", "minimum": 0}
+      }
+    }
+  }
+}

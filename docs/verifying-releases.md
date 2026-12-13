@@ -82,6 +82,20 @@ gh attestation verify oci://ghcr.io/zystem/godepot:0.7.1 -R zystem/godepot
 
 It prints the same end as for the binary.
 
+## The chart
+
+From the release after 0.9.1 on, the chart is published as an OCI artifact with the same signature and attestation as the image (`ghcr.io/zystem/charts/godepot`). Replace `X.Y.Z`:
+
+```bash
+cosign verify ghcr.io/zystem/charts/godepot:X.Y.Z \
+  --certificate-identity "https://github.com/zystem/godepot/.github/workflows/release.yml@refs/tags/vX.Y.Z" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+gh attestation verify oci://ghcr.io/zystem/charts/godepot:X.Y.Z -R zystem/godepot
+helm pull oci://ghcr.io/zystem/charts/godepot --version X.Y.Z
+```
+
+The same words as for the image are printed. **Not run:** no release has a chart yet; `tools/release/chart` was run against a local registry (2026-12-13) and the chart was installed from its directory, not from the registry ([install-kubernetes.md](install-kubernetes.md)). The first release with a chart is checked as this page says and recorded below.
+
 ## The tag
 
 The tags are annotated and **not signed**.
