@@ -94,7 +94,7 @@ gh attestation verify oci://ghcr.io/zystem/charts/godepot:X.Y.Z -R zystem/godepo
 helm pull oci://ghcr.io/zystem/charts/godepot --version X.Y.Z
 ```
 
-The same words as for the image are printed. **Not run:** no release has a chart yet; `tools/release/chart` was run against a local registry (2026-12-13) and the chart was installed from its directory, not from the registry ([install-kubernetes.md](install-kubernetes.md)). The first release with a chart is checked as this page says and recorded below.
+The same words as for the image are printed. **Not run:** no release has a chart yet; the commands of the chart step (`helm package`, `helm push`, taking the digest from its output) were run against a local registry (2026-12-14; `cosign sign` and the login to `ghcr.io` were not) and the chart was installed from its directory, not from the registry ([install-kubernetes.md](install-kubernetes.md)). The first release with a chart is checked as this page says and recorded below.
 
 ## The tag
 
