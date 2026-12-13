@@ -1,0 +1,21 @@
+{{- if .Values.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "godepot.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "godepot.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "godepot.selector" . | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - {port: {{ .Values.config.port }}, protocol: TCP}
+        {{- if .Values.config.metricsPort }}
+        - {port: {{ .Values.config.metricsPort }}, protocol: TCP}
+        {{- end }}
+      {{- if .Values.networkPolicy.allowedFrom }}
+      from: {{- toYaml .Values.networkPolicy.allowedFrom | nindent 8 }}
+      {{- end }}
+{{- end }}

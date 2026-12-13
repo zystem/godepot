@@ -1,0 +1,67 @@
+# A cluster of three rqlite nodes for godepot (or for blobgate), as run on 2026-12-13 (docs/install-kubernetes.md).
+# What it must give: at least two nodes (three here), foreign keys on (-fk), one Service in front of the nodes that only sends to a node that is ready (/readyz), and a disk that lasts.
+# Names: change `rqlite` (here and in -disco-config and the advertised addresses) for a second cluster; the namespace is the one you apply it to.
+apiVersion: v1
+kind: Service
+metadata:
+  name: rqlite-headless          # the nodes find each other by its DNS name
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector: {app: rqlite}
+  ports:
+    - {name: raft, port: 4002}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rqlite                   # the address that godepot is given: http://rqlite:4001
+spec:
+  selector: {app: rqlite}
+  ports:
+    - {name: http, port: 4001}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: rqlite
+spec:
+  serviceName: rqlite-headless
+  replicas: 3
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels: {app: rqlite}
+  template:
+    metadata:
+      labels: {app: rqlite}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: rqlite
+          image: rqlite/rqlite:10.5.1
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          command: ["/bin/sh", "-c"]
+          args:
+            - >-
+              exec rqlited -fk -disco-mode=dns -disco-config='{"name":"rqlite-headless","port":4002}' -bootstrap-expect=3
+              -node-id=$(hostname) -http-addr=0.0.0.0:4001 -http-adv-addr=$(hostname).rqlite-headless.$POD_NAMESPACE.svc:4001
+              -raft-addr=0.0.0.0:4002 -raft-adv-addr=$(hostname).rqlite-headless.$POD_NAMESPACE.svc:4002 /rqlite/file/data
+          env:
+            - name: POD_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+          ports:
+            - {name: http, containerPort: 4001}
+            - {name: raft, containerPort: 4002}
+          readinessProbe: {httpGet: {path: /readyz, port: http}, periodSeconds: 5, timeoutSeconds: 4}
+          startupProbe: {httpGet: {path: /readyz, port: http}, periodSeconds: 5, failureThreshold: 60}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+          volumeMounts:
+            - {name: data, mountPath: /rqlite/file}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: {storage: 1Gi}

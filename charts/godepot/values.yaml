@@ -1,0 +1,82 @@
+# godepot: a repository manager. It keeps its records in rqlite (its own cluster of at least two nodes) and its bytes in blobgate; it writes nothing to a disk.
+# Every setting has its line in docs/configuration.md of the repository.
+
+image:
+  repository: ghcr.io/zystem/godepot
+  tag: ""                 # the appVersion of the chart when empty
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+replicas: 2              # one holds the lease and does the background work; all serve. 1 is fine for a trial.
+
+# The rqlite that holds the records (required): the address of a Service in front of a cluster of at least two nodes, never one node.
+rqliteUrl: ""
+
+# The blobgate that keeps the bytes (required url and tenant)
+blobgate:
+  url: ""                # http://blobgate.NAMESPACE:18090
+  tenant: ""             # the tenant godepot writes as; one instance of godepot is one tenant
+  store: ""              # the store that holds the bytes; empty: the one blobgate marks default. It must be a store with dedup "tenant".
+
+# The secrets: the secret of the tenant and the seal key. Name a Secret that you made (keys: blobgateSecret, sealKey), or let the chart make one from `secrets` below.
+# A value written here is in the values of the release: use `existingSecret` for anything but a trial.
+# The seal key is the CONTENT of the key file: 32 random bytes in base64, `head -c 32 /dev/urandom | base64`. Every replica takes the same one (it is a file of the Secret, so no replica makes its own).
+# Keep a copy of it, away from the copies of the database: docs/secrets.md and docs/backup.md.
+existingSecret: ""
+secrets:
+  blobgateSecret: ""     # the secret of the tenant in blobgate, at least 16 characters
+  sealKey: ""
+
+# Settings (docs/configuration.md); a number of 0 is the program's own default
+config:
+  port: 18100
+  metricsPort: 0         # a port with /metrics and no token, for a scraper inside the cluster; 0: none. Dangerous when it can be reached from outside the cluster
+  graceSeconds: 0        # 86400
+  uploadTtlSeconds: 0    # 86400
+  collectSeconds: 0      # 60
+  collectBatch: 0        # 200
+  leaseSeconds: 0        # 120
+
+# The users file (docs/users-file.md): the name of a Secret with the key `users.yaml`; empty: none
+usersFileSecret: ""
+
+# HTTPS (docs/tls.md): the name of a Secret of type kubernetes.io/tls (tls.crt with the chain, tls.key); empty: plain HTTP, and tokens and passwords go in the clear inside the cluster
+tls:
+  existingSecret: ""
+
+# More environment: the passwords of upstreams and of the directory (GODEPOT_CRED_*, docs/secrets.md), and anything else the settings name.
+# Lists as in a container: `env: [{name: GODEPOT_CRED_HUB, valueFrom: {secretKeyRef: {name: hub, key: password}}}]`
+env: []
+envFrom: []
+
+resources:
+  requests: {cpu: 50m, memory: 128Mi}
+  limits: {memory: 512Mi}
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+topologySpreadConstraints: []   # empty: the replicas are spread over nodes when there are several
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1                # used when replicas is more than 1
+
+service:
+  type: ClusterIP
+  annotations: {}
+
+networkPolicy:
+  enabled: false
+  # who may call godepot: a list of {podSelector, namespaceSelector} as in a NetworkPolicy `from`; empty: any pod of the namespace
+  allowedFrom: []
+
+serviceMonitor:                  # for the Prometheus operator; needs config.metricsPort
+  enabled: false
+  interval: 30s
+  labels: {}

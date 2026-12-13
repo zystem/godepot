@@ -1,0 +1,119 @@
+{{- if not .Values.rqliteUrl }}{{- fail "rqliteUrl is required: the rqlite (a cluster of at least two nodes) that godepot keeps its records in" }}{{- end }}
+{{- if not .Values.blobgate.url }}{{- fail "blobgate.url is required" }}{{- end }}
+{{- if not .Values.blobgate.tenant }}{{- fail "blobgate.tenant is required" }}{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "godepot.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "godepot.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas }}
+  selector:
+    matchLabels: {{- include "godepot.selector" . | nindent 6 }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  template:
+    metadata:
+      labels:
+        {{- include "godepot.labels" . | nindent 8 }}
+        {{- with .Values.podLabels }}{{ toYaml . | nindent 8 }}{{- end }}
+      annotations:
+        {{- /* a change of a value of the chart that the Secret is made from restarts the Pods */}}
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}{{ toYaml . | nindent 8 }}{{- end }}
+    spec:
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      # fsGroup: the files of the Secrets are readable by the group, mode 0440, so that the program (65532) reads them and no one else does
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      terminationGracePeriodSeconds: 40   # the program finishes the requests that are going on and lets go of the lease
+      containers:
+        - name: godepot
+          image: {{ include "godepot.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [serve]
+          ports:
+            - {name: http, containerPort: {{ .Values.config.port }}}
+            {{- if .Values.config.metricsPort }}
+            - {name: metrics, containerPort: {{ .Values.config.metricsPort }}}
+            {{- end }}
+          env:
+            - {name: GODEPOT_RQLITE_URL, value: {{ .Values.rqliteUrl | quote }}}
+            - {name: GODEPOT_BLOBGATE_URL, value: {{ .Values.blobgate.url | quote }}}
+            - {name: GODEPOT_BLOBGATE_TENANT, value: {{ .Values.blobgate.tenant | quote }}}
+            - {name: GODEPOT_BLOBGATE_SECRET_FILE, value: /etc/godepot/secrets/blobgateSecret}
+            - {name: GODEPOT_SEAL_KEY_FILE, value: /etc/godepot/secrets/sealKey}
+            - {name: GODEPOT_PORT, value: {{ .Values.config.port | toString | quote }}}
+            {{- if .Values.blobgate.store }}
+            - {name: GODEPOT_BLOBGATE_STORE, value: {{ .Values.blobgate.store | quote }}}
+            {{- end }}
+            {{- if .Values.usersFileSecret }}
+            - {name: GODEPOT_USERS_FILE, value: /etc/godepot/users/users.yaml}
+            {{- end }}
+            {{- if .Values.tls.existingSecret }}
+            - {name: GODEPOT_TLS_CERT_FILE, value: /etc/godepot/tls/tls.crt}
+            - {name: GODEPOT_TLS_KEY_FILE, value: /etc/godepot/tls/tls.key}
+            {{- end }}
+            {{- include "godepot.optEnv" (dict "name" "GODEPOT_METRICS_PORT" "value" .Values.config.metricsPort) | nindent 12 }}
+            {{- include "godepot.optEnv" (dict "name" "GODEPOT_GRACE_SECONDS" "value" .Values.config.graceSeconds) | nindent 12 }}
+            {{- include "godepot.optEnv" (dict "name" "GODEPOT_UPLOAD_TTL_SECONDS" "value" .Values.config.uploadTtlSeconds) | nindent 12 }}
+            {{- include "godepot.optEnv" (dict "name" "GODEPOT_COLLECT_SECONDS" "value" .Values.config.collectSeconds) | nindent 12 }}
+            {{- include "godepot.optEnv" (dict "name" "GODEPOT_COLLECT_BATCH" "value" .Values.config.collectBatch) | nindent 12 }}
+            {{- include "godepot.optEnv" (dict "name" "GODEPOT_LEASE_SECONDS" "value" .Values.config.leaseSeconds) | nindent 12 }}
+            {{- with .Values.env }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with .Values.envFrom }}
+          envFrom: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          readinessProbe: {httpGet: {path: /readyz, port: http, scheme: {{ ternary "HTTPS" "HTTP" (ne (.Values.tls.existingSecret | toString) "") }}}, periodSeconds: 5, timeoutSeconds: 4}
+          livenessProbe: {httpGet: {path: /healthz, port: http, scheme: {{ ternary "HTTPS" "HTTP" (ne (.Values.tls.existingSecret | toString) "") }}}, initialDelaySeconds: 10, periodSeconds: 20, failureThreshold: 6}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - {name: secrets, mountPath: /etc/godepot/secrets, readOnly: true}
+            {{- if .Values.usersFileSecret }}
+            - {name: users, mountPath: /etc/godepot/users, readOnly: true}
+            {{- end }}
+            {{- if .Values.tls.existingSecret }}
+            - {name: tls, mountPath: /etc/godepot/tls, readOnly: true}
+            {{- end }}
+      volumes:
+        - name: secrets
+          secret:
+            secretName: {{ include "godepot.secret" . }}
+            defaultMode: 0440
+            items:
+              - {key: blobgateSecret, path: blobgateSecret}
+              - {key: sealKey, path: sealKey}
+        {{- if .Values.usersFileSecret }}
+        - name: users
+          secret: {secretName: {{ .Values.usersFileSecret | quote }}, defaultMode: 0440, items: [{key: users.yaml, path: users.yaml}]}
+        {{- end }}
+        {{- if .Values.tls.existingSecret }}
+        - name: tls
+          secret: {secretName: {{ .Values.tls.existingSecret | quote }}, defaultMode: 0440}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if .Values.topologySpreadConstraints }}
+      topologySpreadConstraints: {{- toYaml .Values.topologySpreadConstraints | nindent 8 }}
+      {{- else if gt (int .Values.replicas) 1 }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "godepot.selector" . | nindent 14 }}
+      {{- end }}

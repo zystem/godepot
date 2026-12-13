@@ -1,0 +1,8 @@
+# Values for the checks of the chart in CI (helm lint, helm template); not a way to install it. The secrets are names of no value.
+rqliteUrl: http://rqlite:4001
+blobgate:
+  url: http://blobgate:18090
+  tenant: godepot
+secrets:
+  blobgateSecret: not-a-real-secret-16-chars
+  sealKey: bm90LWEtcmVhbC1zZWFsLWtleS0zMi1ieXRlcyEhISE=
