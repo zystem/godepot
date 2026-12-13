@@ -205,6 +205,7 @@ Run on 2026-11-29 with the image of this repository and blobgate 0.6.1, on 2026-
 | connect | [docs/users-file.md](docs/users-file.md) (accounts in a YAML file), [docs/tls.md](docs/tls.md) (HTTPS, or plain HTTP inside), [docs/proxy-howto.md](docs/proxy-howto.md) (Docker Hub and your own images behind one address), [docs/oci-clients.md](docs/oci-clients.md) (`helm`, `oras`, `crane`, `skopeo`, `cosign` against the format `oci`), [docs/oci.md](docs/oci.md) (every request of it), [docs/raw.md](docs/raw.md) (the format `raw`), [docs/gomod.md](docs/gomod.md), [docs/pypi.md](docs/pypi.md), [docs/npm.md](docs/npm.md), [docs/maven.md](docs/maven.md) (the formats `go`, `pypi`, `npm`, `maven`), [docs/api.md](docs/api.md) (tokens, the API, the audit log), [docs/ci-jobs.md](docs/ci-jobs.md) (publish from CI with no stored secret), [docs/ldap.md](docs/ldap.md) (log in with LDAP or Active Directory), [docs/access.md](docs/access.md) (how it works and why) |
 | install in a cluster | [docs/install-kubernetes.md](docs/install-kubernetes.md) (rqlite, blobgate, the chart, two replicas, HTTPS) |
 | back it up, and put it back | [docs/backup.md](docs/backup.md) (the database, the seal key, the two moments, `godepot verify`) |
+| before clients depend on it | [docs/production-checklist.md](docs/production-checklist.md) (secrets, network, rights, log, backups, upgrades, drills) |
 | watch it | [docs/metrics.md](docs/metrics.md) |
 | report a bug, ask, contribute | [issues](https://github.com/zystem/godepot/issues), [CONTRIBUTING.md](CONTRIBUTING.md), [GOVERNANCE.md](GOVERNANCE.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) |
 | judge its security | [SECURITY.md](SECURITY.md) (report a vulnerability there, not in an issue), [docs/security-requirements.md](docs/security-requirements.md), [docs/threat-model.md](docs/threat-model.md), [docs/assurance-case.md](docs/assurance-case.md), [docs/security-policies.md](docs/security-policies.md), [docs/supported-versions.md](docs/supported-versions.md) |
@@ -212,4 +213,4 @@ Run on 2026-11-29 with the image of this repository and blobgate 0.6.1, on 2026-
 
 ## Not there yet
 
-Signed git tags, a chart, a troubleshooting page, a production checklist, the silver level of the [OpenSSF Best Practices](https://www.bestpractices.dev/en/projects/17208) badge.
+Signed git tags, a troubleshooting page, the silver level of the [OpenSSF Best Practices](https://www.bestpractices.dev/en/projects/17208) badge.
