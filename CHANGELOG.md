@@ -4,6 +4,12 @@ All notable changes. The form is that of [Keep a Changelog](https://keepachangel
 
 ## [Unreleased]
 
+### Changed
+* **The Pods of the chart have `enableServiceLinks: false`.** Kubernetes puts the Service `godepot` into the environment of the Pods of the namespace as `GODEPOT_PORT=tcp://…`, which is the name of godepot's own setting of the port: a Pod of your own that runs `godepot` there stopped with "the settings are not right" (seen in a cluster on 2026-12-14). The Pods of the chart set the port themselves, so they were not hit; a test (`TestThePodsOfTheChartIgnoreServiceLinks`) keeps the line in the template.
+
+### Tests
+* A request to a proxy repository (`raw` and `oci`) whose sealed password cannot be opened because hsmgate cannot be reached is tried: `503` with the code `seal_unavailable`, the upstream not asked, `502` for any other error, served again when hsmgate answers.
+
 ## [0.11.0] - 2026-12-14
 
 Secrets can be sealed by hsmgate, with no key file.

@@ -40,3 +40,16 @@ func TestEverySettingIsInTheChart(t *testing.T) {
 		t.Fatalf("only %d settings found in config.go: the pattern no longer matches it", len(seen))
 	}
 }
+
+// The Pods of the chart do not take the Services of the namespace as environment variables. The Service of the chart is named godepot, so Kubernetes would give every Pod of the namespace
+// (the Pods of the chart too, were the setting not made by the chart itself) the variable GODEPOT_PORT=tcp://IP:18100, and the program reads GODEPOT_PORT as its port: "the settings are not right"
+// (seen 2026-12-14 in a Pod of our own in a cluster; docs/install-kubernetes.md).
+func TestThePodsOfTheChartIgnoreServiceLinks(t *testing.T) {
+	tpl, err := os.ReadFile("../../charts/godepot/templates/deployment.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !regexp.MustCompile(`(?m)^\s+enableServiceLinks: false\s*$`).Match(tpl) {
+		t.Error("charts/godepot/templates/deployment.yaml has no `enableServiceLinks: false`: the Service of godepot would put GODEPOT_PORT=tcp://... into the environment of the Pods")
+	}
+}

@@ -217,7 +217,7 @@ Run on one cluster (Talos, Kubernetes 1.37.1, six nodes, `directpv` for the disk
 
 Three things seen:
 
-* **A Pod of your own that runs `godepot` in the namespace of the Service `godepot` gets the variable `GODEPOT_PORT=tcp://…`** from Kubernetes (the service environment variables), and godepot reads `GODEPOT_PORT` as its port: "the settings are not right". The Pods of the chart set `GODEPOT_PORT` themselves, so they are not hit. For a Pod you make, set `enableServiceLinks: false` or `GODEPOT_PORT`.
+* **A Pod of your own that runs `godepot` in the namespace of the Service `godepot` gets the variable `GODEPOT_PORT=tcp://…`** from Kubernetes (the service environment variables), and godepot reads `GODEPOT_PORT` as its port: "the settings are not right". The Pods of the chart set `GODEPOT_PORT` themselves, so they were not hit, and **from the release after 0.11.0 they also have `enableServiceLinks: false`**. For a Pod you make, set `enableServiceLinks: false` or `GODEPOT_PORT`.
 * **A repository made with the API is known to the other replicas after a couple of seconds**: a `PUT` of its credential made at once answered `404` (the replica did not have the repository yet) and the same call a few seconds later `204`. As with rights ([configuration.md](configuration.md)).
 * **The ingress controller must be in `allowedFrom`** of the NetworkPolicy, as said above.
 

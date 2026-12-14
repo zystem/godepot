@@ -28,6 +28,8 @@ spec:
         {{- with .Values.podAnnotations }}{{ toYaml . | nindent 8 }}{{- end }}
     spec:
       automountServiceAccountToken: false
+      # Kubernetes would put the Service `godepot` into the environment of every Pod of the namespace as GODEPOT_PORT=tcp://..., which is the name of the setting of the port of godepot
+      enableServiceLinks: false
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets: {{- toYaml . | nindent 8 }}
       {{- end }}
