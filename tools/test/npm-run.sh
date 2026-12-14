@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # The proof of the format npm (step 6 of the plan), run against the program with the real client: `npm publish` sends a package to a group (it goes to the group's write_to), `npm install` takes it
 # from the group, `npm dist-tag`, `npm deprecate` and `npm unpublish` change it; public packages are installed through a proxy of registry.npmjs.org, the second time (with an empty npm cache)
-# sending nothing upstream; a claimed name is not asked of npmjs. It needs the stand of blobgate-stand.sh, npm and node, and the network:
-#   eval "$(tools/test/blobgate-stand.sh start)"
+# sending nothing upstream; a claimed name is not asked of npmjs. It needs the stand of blobgate-stand.py, npm and node, and the network:
+#   eval "$(tools/test/blobgate-stand.py start)"
 #   tools/test/npm-run.sh
 # It starts the program on port 18690 (metrics 18692), prints one line for each, and exits 1 when anything that ran failed; what needs the network says skipped.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
-: "${GODEPOT_RQLITE_URL:?run the stand first: eval \"\$(tools/test/blobgate-stand.sh start)\"}"
+: "${GODEPOT_RQLITE_URL:?run the stand first: eval \"\$(tools/test/blobgate-stand.py start)\"}"
 : "${GODEPOT_BLOBGATE_URL:?run the stand first}"
 command -v npm >/dev/null || { echo "npm-run: npm is not installed" >&2; exit 1; }
 work="$(mktemp -d)"

@@ -71,7 +71,7 @@ func TestEverySettingMetricAndCommandIsInTheDocs(t *testing.T) {
 	}
 	// what the tests read is in the page about the tests
 	testing_ := read(t, "../../docs/testing.md")
-	all := goFiles(t, "../..", true) + read(t, "../../tools/test/blobgate-stand.sh")
+	all := goFiles(t, "../..", true) + read(t, "../../tools/test/blobgate-stand.py")
 	for _, name := range regexp.MustCompile(`GODEPOT_[A-Z_]+[A-Z]`).FindAllString(all, -1) {
 		if !strings.Contains(testing_, name) && !strings.Contains(conf, name) {
 			t.Errorf("%s is read by the tests and is not in docs/testing.md", name)

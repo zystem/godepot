@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # The proof of step 4 of the plan, run against the program: the conformance suite of the OCI distribution specification, and the clients that are installed (crane, skopeo, helm, oras, cosign; docker if
-# its daemon takes a registry on plain HTTP). It needs the stand of blobgate-stand.sh started and its variables set:
-#   eval "$(tools/test/blobgate-stand.sh start)"
+# its daemon takes a registry on plain HTTP). It needs the stand of blobgate-stand.py started and its variables set:
+#   eval "$(tools/test/blobgate-stand.py start)"
 #   tools/test/oci-run.sh
 # It builds the program, starts it on port 18190 with a temporary settings file, runs what it finds, prints one line for each, and stops the program. The suite is downloaded (and built) once into
 # $GODEPOT_OCI_CACHE (default $TMPDIR/godepot-oci-cache), at the commit named below. It exits 1 when anything that ran failed.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
-: "${GODEPOT_RQLITE_URL:?run the stand first: eval \"\$(tools/test/blobgate-stand.sh start)\"}"
+: "${GODEPOT_RQLITE_URL:?run the stand first: eval \"\$(tools/test/blobgate-stand.py start)\"}"
 : "${GODEPOT_BLOBGATE_URL:?run the stand first}"
 spec_commit=a139cc423184af6078077b9b7ee336eddbd03f8f # v1.1.1 of github.com/opencontainers/distribution-spec
 cache="${GODEPOT_OCI_CACHE:-${TMPDIR:-/tmp}/godepot-oci-cache}"

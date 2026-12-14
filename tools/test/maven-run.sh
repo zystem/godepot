@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # The proof of the format maven (step 6 of the plan), run against the program with the real client: `mvn deploy:deploy-file` sends a jar (a release, and a snapshot twice) to a group (it goes to the
 # group's write_to), `mvn dependency:get` takes them from the group; every other artifact, plugins included, goes through a proxy of Maven Central (the group is the mirror of everything), the
-# second time with an empty local repository sending nothing upstream; a claimed name is not asked of Central. It needs the stand of blobgate-stand.sh, mvn and a JDK, and the network:
-#   eval "$(tools/test/blobgate-stand.sh start)"
+# second time with an empty local repository sending nothing upstream; a claimed name is not asked of Central. It needs the stand of blobgate-stand.py, mvn and a JDK, and the network:
+#   eval "$(tools/test/blobgate-stand.py start)"
 #   tools/test/maven-run.sh
 # It starts the program on port 18790 (metrics 18792), prints one line for each, and exits 1 when anything that ran failed; what needs the network says skipped.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
-: "${GODEPOT_RQLITE_URL:?run the stand first: eval \"\$(tools/test/blobgate-stand.sh start)\"}"
+: "${GODEPOT_RQLITE_URL:?run the stand first: eval \"\$(tools/test/blobgate-stand.py start)\"}"
 : "${GODEPOT_BLOBGATE_URL:?run the stand first}"
 command -v mvn >/dev/null && command -v jar >/dev/null || { echo "maven-run: mvn and a JDK (jar) are needed" >&2; exit 1; }
 work="$(mktemp -d)"

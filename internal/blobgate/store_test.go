@@ -17,7 +17,7 @@ func stand(t *testing.T, store string) *blobgate.Store {
 	t.Helper()
 	u := os.Getenv("GODEPOT_BLOBGATE_URL")
 	if u == "" {
-		t.Skip("GODEPOT_BLOBGATE_URL is not set (tools/test/blobgate-stand.sh)")
+		t.Skip("GODEPOT_BLOBGATE_URL is not set (tools/test/blobgate-stand.py)")
 	}
 	if store == "" {
 		store = os.Getenv("GODEPOT_BLOBGATE_STORE")

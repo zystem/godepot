@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # The proof of the format pypi (step 6 of the plan), run against the program with the real clients: `twine` uploads a wheel to a group (it goes to the group's write_to), `pip` installs it from the
-# group; a public package (six) is installed through a proxy of pypi.org, the second time sending nothing upstream; a claimed name is not asked of pypi.org. It needs the stand of blobgate-stand.sh,
+# group; a public package (six) is installed through a proxy of pypi.org, the second time sending nothing upstream; a claimed name is not asked of pypi.org. It needs the stand of blobgate-stand.py,
 # python3 with venv, and the network (twine is installed into a temporary virtual environment):
-#   eval "$(tools/test/blobgate-stand.sh start)"
+#   eval "$(tools/test/blobgate-stand.py start)"
 #   tools/test/pypi-run.sh
 # It starts the program on port 18590 (metrics 18592), prints one line for each, and exits 1 when anything that ran failed; what needs the network says skipped.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
-: "${GODEPOT_RQLITE_URL:?run the stand first: eval \"\$(tools/test/blobgate-stand.sh start)\"}"
+: "${GODEPOT_RQLITE_URL:?run the stand first: eval \"\$(tools/test/blobgate-stand.py start)\"}"
 : "${GODEPOT_BLOBGATE_URL:?run the stand first}"
 work="$(mktemp -d)"
 port=18590 mport=18592 fail=0

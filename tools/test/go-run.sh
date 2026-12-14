@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # The proof of the format go (step 6 of the plan), run against the program with the real go command: a module published to a hosted repository and built from it, a public module through a proxy of
-# proxy.golang.org (the second download, with an empty module cache, sends nothing upstream), and a group whose claim keeps a name of ours from the public proxy. It needs the stand of blobgate-stand.sh:
-#   eval "$(tools/test/blobgate-stand.sh start)"
+# proxy.golang.org (the second download, with an empty module cache, sends nothing upstream), and a group whose claim keeps a name of ours from the public proxy. It needs the stand of blobgate-stand.py:
+#   eval "$(tools/test/blobgate-stand.py start)"
 #   tools/test/go-run.sh
 # It starts the program on port 18490 (metrics 18492). It prints one line for each and exits 1 when anything that ran failed; what needs the network or a tool that is missing says skipped.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
-: "${GODEPOT_RQLITE_URL:?run the stand first: eval \"\$(tools/test/blobgate-stand.sh start)\"}"
+: "${GODEPOT_RQLITE_URL:?run the stand first: eval \"\$(tools/test/blobgate-stand.py start)\"}"
 : "${GODEPOT_BLOBGATE_URL:?run the stand first}"
 work="$(mktemp -d)"
 port=18490 mport=18492 fail=0

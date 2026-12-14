@@ -115,7 +115,7 @@ type testStore interface {
 	all() []string
 }
 
-// bgStore is the Store over a real blobgate (GODEPOT_BLOBGATE_URL, tools/test/blobgate-stand.sh).
+// bgStore is the Store over a real blobgate (GODEPOT_BLOBGATE_URL, tools/test/blobgate-stand.py).
 type bgStore struct {
 	*blobgate.Store
 	t *testing.T

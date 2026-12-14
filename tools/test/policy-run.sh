@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # The proof of the cooldown and the block lists (step 7 of the plan), run against the program with the real clients and the real registries. For each of npm, pip and go the script asks the registry when two
 # versions of a small package were published, sets the cooldown between the two ages so that the newer is held back, and checks what the client does: it takes the older, and a request for the newer by name
-# is refused with the words; then a block list names a version and the client does not get it. It needs the stand of blobgate-stand.sh, npm, python3 with venv, go, and the network:
-#   eval "$(tools/test/blobgate-stand.sh start)"
+# is refused with the words; then a block list names a version and the client does not get it. It needs the stand of blobgate-stand.py, npm, python3 with venv, go, and the network:
+#   eval "$(tools/test/blobgate-stand.py start)"
 #   tools/test/policy-run.sh
 # It starts the program on port 18990 (metrics 18992), prints one line for each, and exits 1 when anything that ran failed; what needs the network says skipped.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
-: "${GODEPOT_RQLITE_URL:?run the stand first: eval \"\$(tools/test/blobgate-stand.sh start)\"}"
+: "${GODEPOT_RQLITE_URL:?run the stand first: eval \"\$(tools/test/blobgate-stand.py start)\"}"
 : "${GODEPOT_BLOBGATE_URL:?run the stand first}"
 work="$(mktemp -d)"
 port=18990 mport=18992 fail=0
