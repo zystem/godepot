@@ -4,8 +4,14 @@ All notable changes. The form is that of [Keep a Changelog](https://keepachangel
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-14
+
+A Helm chart, a backup page with `godepot verify`, a shorter wait for a hung call to rqlite, and a production checklist.
+
+**To upgrade from 0.9.1:** nothing is stored differently (the schema stays at 10); replace the image. Take a copy of the database first, as [docs/backup.md](docs/backup.md) says. The chart is new: [docs/install-kubernetes.md](docs/install-kubernetes.md).
+
 ### Added
-* **A Helm chart**, `charts/godepot`: two replicas with no volume, the tenant's secret and the seal key from a Secret (read-only, the same file for every replica), a Service, a PodDisruptionBudget, and a ServiceMonitor, a NetworkPolicy, HTTPS and a users file when asked for. The release workflow will publish it as `oci://ghcr.io/zystem/charts/godepot` with the same signature and attestation as the image (the steps of `release.yml`; not published yet: the first release with it is the next one). `helm lint` and `helm template` run in CI, and `TestEverySettingIsInTheChart` fails when a setting of the program has no place in the chart.
+* **A Helm chart**, `charts/godepot`: two replicas with no volume, the tenant's secret and the seal key from a Secret (read-only, the same file for every replica), a Service, a PodDisruptionBudget, and a ServiceMonitor, a NetworkPolicy, HTTPS and a users file when asked for. The release workflow will publish it as `oci://ghcr.io/zystem/charts/godepot` with the same signature and attestation as the image (the steps of `release.yml`; this is the first release that has it, so the package in `ghcr.io` is private until its owner makes it public). `helm lint` and `helm template` run in CI, and `TestEverySettingIsInTheChart` fails when a setting of the program has no place in the chart.
 * **[docs/install-kubernetes.md](docs/install-kubernetes.md)**: install in a cluster, step by step (a cluster of rqlite with `-fk`, [docs/examples/rqlite-cluster.yaml](docs/examples/rqlite-cluster.yaml), blobgate and its store, the secrets, the chart, the first account), run on 2026-12-13 in a real cluster, and what was not run.
 * **`godepot verify`**: after a restore, checks that every live blob of the database has its key in the store with its size, and changes nothing. Exit 0, or 3 with the first 20 missing digests ([docs/backup.md](docs/backup.md)). `reconcile` did the same check with the removal of strays added; `verify` is the name of spec O6 and cannot remove anything (`-fix` is refused).
 * **[docs/production-checklist.md](docs/production-checklist.md)**: what to have done before clients depend on godepot (rqlite and the store, secrets, network, rights, log and alerts, backups, upgrades, drills), each item with the page that says how. Written from the other pages; the checklist itself was not run as a whole.
@@ -14,7 +20,6 @@ All notable changes. The form is that of [Keep a Changelog](https://keepachangel
 ### Changed
 * **A call to rqlite that gets no answer is given up after 5 seconds and sent again**, instead of being waited for up to 12 to 15 seconds. When the leader of rqlite was killed, a call that had gone to it could wait for the whole timeout of rqlite before the client saw `503`; now it is sent again to the new leader after one try. A list is still applied once at most (the mark of each list refuses a second try); a try that was given up may be applied by the old leader a little later, and then the new try is the one that is refused, and the caller gets the answer of the one that was applied. A call is still given up after 15 seconds in all, and the time of the retries after a quick failure is still 3 seconds.
 
-### Changed
 * Tested against blobgate 0.18.0: CI, the test stand and the README use its image, and the client library `github.com/zystem/blobgate` is 0.18.0. Nothing in godepot changes. 0.18.0 adds the sealing of the stores' secrets by hsmgate on the blobgate side, off by default. `golang.org/x/net` is no longer needed by the module and leaves `go.mod`.
 
 ## [0.9.1] - 2026-12-12
