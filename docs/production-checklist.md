@@ -22,7 +22,7 @@ How-to. What to have done before clients you do not control depend on godepot. E
 - [ ] **Tokens and passwords never cross a network in the clear**: HTTPS in godepot ([tls.md](tls.md)) or at the proxy or Ingress in front of it. The chart makes no Ingress; plain HTTP inside the cluster is the default and `serve` logs a warning that says so.
 - [ ] **The certificate has an owner and a renewal.** godepot takes changed files with no restart, but nobody renews them for you. Check: `godepot validate` prints `tls: ok (the certificate ends DATE)`; put DATE into an alert.
 - [ ] **The metrics port (`GODEPOT_METRICS_PORT`) is off or reachable only from the monitoring**: it has no token ([configuration.md](configuration.md#settings), marked dangerous).
-- [ ] **A NetworkPolicy** limits who can reach godepot, rqlite and blobgate (`networkPolicy.allowedFrom` of the chart; not run, see the last section).
+- [ ] **A NetworkPolicy** limits who can reach godepot, rqlite and blobgate (`networkPolicy.allowedFrom` of the chart, **with the namespace of your ingress controller in it**; run 2026-12-14, [install-kubernetes.md](install-kubernetes.md)).
 - [ ] **rqlite and blobgate cannot be reached by clients**: only godepot may reach them.
 
 ## 4. Accounts and rights
@@ -67,4 +67,4 @@ Do each once, on a copy, and write down the date and how long it took.
 
 ## What was checked (2026-12-14) and what was not
 
-This page was written from the pages it links; **the checklist itself was not run as a whole**, on any installation. The commands of the pages (`validate`, `check`, `verify`, `reconcile`, `reset-seal-key`, `curl` for the backup) were run as those pages say. **Not run:** the NetworkPolicy and the ServiceMonitor of the chart, the alert expressions above (they are written from the metrics page, not tried in a Prometheus), `/nodes` of rqlite as the check in section 1 (the address is rqlite's own, not run against the cluster of the tests), the drill "take blobgate away", and a rolling restart under load with the published chart.
+This page was written from the pages it links; **the checklist itself was not run as a whole**, on any installation. The commands of the pages (`validate`, `check`, `verify`, `reconcile`, `reset-seal-key`, `curl` for the backup) were run as those pages say. **Not run:** the ServiceMonitor of the chart (the NetworkPolicy was run on 2026-12-14), the alert expressions above (they are written from the metrics page, not tried in a Prometheus), `/nodes` of rqlite as the check in section 1 (the address is rqlite's own, not run against the cluster of the tests), the drill "take blobgate away", and a rolling restart under load with the published chart.
