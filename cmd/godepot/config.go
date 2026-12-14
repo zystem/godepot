@@ -26,10 +26,48 @@ type Config struct {
 	LeaseTTL     time.Duration
 	// UsersFile is the users file (docs/users-file.md); "" is none.
 	UsersFile string
-	// SealKeyFile is the file with the key that the secrets of the database are sealed with; serve and validate need it.
+	// SealKeyFile is the file with the key that the secrets of the database are sealed with; serve and validate need it in the mode local.
 	SealKeyFile string
+	// SealMode is "local" (the default: the key is SealKeyFile) or "hsmgate-rows" (each secret is sealed by hsmgate).
+	SealMode string
+	// Hsmgate says where hsmgate is and who we are to it; used by the mode hsmgate-rows and by a sealed tenant secret.
+	Hsmgate Hsmgate
+	// SecretSealed is the secret of the tenant as a ciphertext of hsmgate, in place of Secret (which is then empty until it is opened at start).
+	SecretSealed string
 	// TLSCertFile and TLSKeyFile are the certificate and the key that the port is served with over HTTPS; both empty is plain HTTP.
 	TLSCertFile, TLSKeyFile string
+}
+
+// Hsmgate is the settings of the client of hsmgate (docs/hsmgate.md).
+type Hsmgate struct {
+	URL, Key, CAFile, CertFile, KeyFile string
+}
+
+// Used says whether any setting of hsmgate was given.
+func (h Hsmgate) Used() bool { return h != Hsmgate{} }
+
+// loadHsmgate reads the settings of hsmgate. They are required (except the CA) when need is true; when they are not needed and given, they are still checked.
+func loadHsmgate(env func(string) string, need bool, add func(error)) Hsmgate {
+	h := Hsmgate{URL: env("GODEPOT_HSMGATE_URL"), Key: env("GODEPOT_HSMGATE_KEY"), CAFile: env("GODEPOT_HSMGATE_CA"), CertFile: env("GODEPOT_HSMGATE_CERT"), KeyFile: env("GODEPOT_HSMGATE_KEYFILE")}
+	if !need && !h.Used() {
+		return h
+	}
+	for _, r := range []struct{ name, v, what string }{
+		{"GODEPOT_HSMGATE_URL", h.URL, "the address of hsmgate, like https://hsmgate:8443"},
+		{"GODEPOT_HSMGATE_KEY", h.Key, "the name of the key in hsmgate"},
+		{"GODEPOT_HSMGATE_CERT", h.CertFile, "the client certificate (PEM) that hsmgate knows godepot by"},
+		{"GODEPOT_HSMGATE_KEYFILE", h.KeyFile, "the private key (PEM) of that certificate"},
+	} {
+		if r.v == "" {
+			add(fmt.Errorf("%s is required when hsmgate is used (GODEPOT_SEAL_MODE=hsmgate-rows or GODEPOT_BLOBGATE_SECRET_SEALED): %s", r.name, r.what))
+		}
+	}
+	if h.URL != "" {
+		if p, err := url.Parse(h.URL); err != nil || (p.Scheme != "https" && p.Scheme != "http") || p.Host == "" {
+			add(fmt.Errorf("GODEPOT_HSMGATE_URL is %q: it must be an address like https://hsmgate:8443", h.URL))
+		}
+	}
+	return h
 }
 
 func number(env func(string) string, name string, def int, min int) (int, error) {
@@ -58,6 +96,13 @@ func loadConfig(env func(string) string) (*Config, error) {
 	c.BlobgateURL = env("GODEPOT_BLOBGATE_URL")
 	c.Tenant = env("GODEPOT_BLOBGATE_TENANT")
 	c.SealKeyFile = env("GODEPOT_SEAL_KEY_FILE")
+	switch c.SealMode = env("GODEPOT_SEAL_MODE"); c.SealMode {
+	case "":
+		c.SealMode = "local"
+	case "local", "hsmgate-rows":
+	default:
+		add(fmt.Errorf("GODEPOT_SEAL_MODE is %q: it is local (the key is the file GODEPOT_SEAL_KEY_FILE, the default) or hsmgate-rows (each secret is sealed by hsmgate)", c.SealMode))
+	}
 	c.UsersFile = env("GODEPOT_USERS_FILE")
 	c.TLSCertFile, c.TLSKeyFile = env("GODEPOT_TLS_CERT_FILE"), env("GODEPOT_TLS_KEY_FILE")
 	if (c.TLSCertFile == "") != (c.TLSKeyFile == "") {
@@ -68,6 +113,13 @@ func loadConfig(env func(string) string) (*Config, error) {
 	}
 	c.Secret, err = secret.Read(env, "GODEPOT_BLOBGATE_SECRET")
 	add(err)
+	var serr error
+	c.SecretSealed, serr = secret.Read(env, "GODEPOT_BLOBGATE_SECRET_SEALED")
+	add(serr)
+	if c.SecretSealed != "" && c.Secret != "" {
+		add(errors.New("GODEPOT_BLOBGATE_SECRET and GODEPOT_BLOBGATE_SECRET_SEALED are both given: say which one is meant, and take the other out"))
+	}
+	c.Hsmgate = loadHsmgate(env, c.SealMode == "hsmgate-rows" || c.SecretSealed != "", add)
 	for _, u := range []struct{ name, v string }{{"GODEPOT_RQLITE_URL", c.RqliteURL}, {"GODEPOT_BLOBGATE_URL", c.BlobgateURL}} {
 		if u.v == "" {
 			add(fmt.Errorf("%s is required", u.name))
@@ -78,8 +130,8 @@ func loadConfig(env func(string) string) (*Config, error) {
 	if c.Tenant == "" {
 		add(errors.New("GODEPOT_BLOBGATE_TENANT is required: the name of the tenant of blobgate that godepot writes as"))
 	}
-	if err == nil && len(c.Secret) < 16 {
-		add(errors.New("GODEPOT_BLOBGATE_SECRET (or GODEPOT_BLOBGATE_SECRET_FILE) is required, at least 16 characters: the secret of that tenant"))
+	if err == nil && serr == nil && c.SecretSealed == "" && len(c.Secret) < 16 {
+		add(errors.New("GODEPOT_BLOBGATE_SECRET (or GODEPOT_BLOBGATE_SECRET_FILE) is required, at least 16 characters: the secret of that tenant (or GODEPOT_BLOBGATE_SECRET_SEALED: the same, sealed by hsmgate)"))
 	}
 	num := func(name string, def, min int) int {
 		n, err := number(env, name, def, min)

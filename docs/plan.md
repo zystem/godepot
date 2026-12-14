@@ -36,7 +36,9 @@ Tier 2 formats NuGet and Cargo, and tier 3, come after 1.0, one per release, eac
 
 The order inside the plan follows the risk: the steps that can show the design wrong (0, 2, 4, 5) come first, and the formats that only add work come after.
 
-## Secrets behind hsmgate (a plan of 2026-12-12, nothing built)
+## Secrets behind hsmgate (a plan of 2026-12-12, built 2026-12-14: [hsmgate.md](hsmgate.md))
+
+**Built on 2026-12-14** as the plan below says, with these differences: the mode and the key name are kept in the existing `check_value` of the table `seal` (`hsmgate-rows:<key>`), so there is **no new schema step**; the move is `godepot reseal -to hsmgate-rows|local [-dry-run]` (the plan's `reseal -to`), and every secret is opened again before it is written; `seal-blobgate-secret` is as planned; the client is `v0.1.1` (it offers ALPN). What was run and what was not is in [hsmgate.md](hsmgate.md#what-was-run-2026-12-14-and-what-was-not). The text below is the plan as it was written.
 
 **What was and was not done.** On 2026-12-12 the code of godepot was read for where a sealed secret is opened, and blobgate 0.18.0's page on its modes (`docs/hsmgate.md` there, read only). Nothing was written in code and nothing was run.
 

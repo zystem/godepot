@@ -17,6 +17,7 @@ import (
 	"github.com/zystem/godepot/internal/blob"
 	"github.com/zystem/godepot/internal/format"
 	"github.com/zystem/godepot/internal/meta"
+	"github.com/zystem/godepot/internal/seal"
 	"github.com/zystem/godepot/internal/settings"
 	"github.com/zystem/godepot/internal/upstream"
 )
@@ -201,6 +202,10 @@ func (h *Raw) proxyGet(w http.ResponseWriter, r *http.Request, q format.Request)
 	ctx := r.Context()
 	cl, err := h.client(q.Repo)
 	if err != nil {
+		if errors.Is(err, seal.ErrUnavailable) { // hsmgate cannot open the credential of the upstream: not the upstream's fault
+			fail(w, http.StatusServiceUnavailable, err.Error(), map[string]string{"code": "seal_unavailable"})
+			return
+		}
 		fail(w, http.StatusBadGateway, err.Error(), nil)
 		return
 	}

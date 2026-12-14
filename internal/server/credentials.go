@@ -110,6 +110,10 @@ func (s *Server) credentials(w http.ResponseWriter, r *http.Request, p *auth.Pri
 				fail(w, http.StatusServiceUnavailable, "this replica has an old seal key: restart it")
 				return
 			}
+			if errors.Is(err, seal.ErrUnavailable) {
+				reply(w, http.StatusServiceUnavailable, problem{Error: err.Error() + ": the password was not changed; try again", Info: map[string]string{"code": "seal_unavailable"}})
+				return
+			}
 			down()
 			return
 		}

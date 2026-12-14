@@ -9,7 +9,7 @@ godepot keeps its state in four places. Each has its own copy, and **the copies 
 | What | Where it lives | Its copy |
 |---|---|---|
 | The **database** of godepot: accounts, tokens, repositories, settings, the names of the files, the references, the trash, the audit log, the sealed passwords | its own rqlite cluster (`GODEPOT_RQLITE_URL`) | this page: `GET /db/backup` of rqlite |
-| The **seal key file** (`GODEPOT_SEAL_KEY_FILE`) | a file or a Secret | a copy **apart** from the copy of the database ([secrets.md](secrets.md)) |
+| The **seal key file** (`GODEPOT_SEAL_KEY_FILE`) | a file or a Secret | a copy **apart** from the copy of the database ([secrets.md](secrets.md)). With the mode `hsmgate-rows` there is no file: the key is in hsmgate and its backup is hsmgate's own ([hsmgate.md](hsmgate.md#the-backup)) |
 | The **bytes** of the files | the store of blobgate (disks, or an S3 bucket) | the means of the store: versions and a lifecycle of the bucket, or a copy of the directories |
 | The **database of blobgate** (its stores, tenants, the references of its own) | blobgate's rqlite | blobgate's own `blobgate backup` (its page `docs/backup.md`) |
 

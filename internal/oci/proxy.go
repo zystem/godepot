@@ -21,6 +21,7 @@ import (
 	"github.com/zystem/godepot/internal/blob"
 	"github.com/zystem/godepot/internal/format"
 	"github.com/zystem/godepot/internal/meta"
+	"github.com/zystem/godepot/internal/seal"
 	"github.com/zystem/godepot/internal/settings"
 	"github.com/zystem/godepot/internal/upstream"
 )
@@ -160,7 +161,7 @@ func (h *OCI) proxyManifest(w http.ResponseWriter, r *http.Request, q format.Req
 	ctx := r.Context()
 	cl, err := h.client(q.Repo)
 	if err != nil {
-		h.fail(w, http.StatusBadGateway, "UNAVAILABLE", err.Error(), nil)
+		h.clientFailed(w, err)
 		return
 	}
 	repo := q.Repo.Name
@@ -378,7 +379,7 @@ func (h *OCI) proxyBlob(w http.ResponseWriter, r *http.Request, q format.Request
 	}
 	cl, err := h.client(q.Repo)
 	if err != nil {
-		h.fail(w, http.StatusBadGateway, "UNAVAILABLE", err.Error(), nil)
+		h.clientFailed(w, err)
 		return
 	}
 	name := "blob:" + rt.image + "@" + hx
@@ -526,7 +527,7 @@ func (h *OCI) proxyTags(w http.ResponseWriter, r *http.Request, q format.Request
 	ctx := r.Context()
 	cl, err := h.client(q.Repo)
 	if err != nil {
-		h.fail(w, http.StatusBadGateway, "UNAVAILABLE", err.Error(), nil)
+		h.clientFailed(w, err)
 		return
 	}
 	qs := url.Values{}
@@ -573,4 +574,13 @@ func (h *OCI) proxyTags(w http.ResponseWriter, r *http.Request, q format.Request
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"name": h.address(q) + "/" + rt.image, "tags": list.Tags})
+}
+
+// clientFailed answers for a proxy repository whose client could not be made: 503 with the code seal_unavailable when hsmgate cannot open the credential, else 502.
+func (h *OCI) clientFailed(w http.ResponseWriter, err error) {
+	if errors.Is(err, seal.ErrUnavailable) {
+		h.fail(w, http.StatusServiceUnavailable, "UNAVAILABLE", err.Error(), nil) // the message begins with seal_unavailable
+		return
+	}
+	h.fail(w, http.StatusBadGateway, "UNAVAILABLE", err.Error(), nil)
 }

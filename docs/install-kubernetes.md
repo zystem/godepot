@@ -195,6 +195,7 @@ After the rollout `curl -sk https://localhost:18100/readyz` (through the port-fo
 
 * **A users file** ([users-file.md](users-file.md)): `--set usersFileSecret=NAME`, a Secret with the key `users.yaml`. **Not run.**
 * **The passwords of upstreams and of the directory** ([secrets.md](secrets.md)): `env` and `envFrom` of the values, as in a container (`GODEPOT_CRED_*`). **Not run.**
+* **hsmgate** ([hsmgate.md](hsmgate.md)): `sealMode: hsmgate-rows`, `hsmgate.url`, `hsmgate.key`, `hsmgate.existingSecret`, `hsmgate.ca`, `hsmgate.secretSealed`. `helm template` renders them; **not run** in a cluster.
 * **Limits and times** (`config.graceSeconds`, `uploadTtlSeconds`, `collectSeconds`, `collectBatch`, `leaseSeconds`; `0` is the program's own default), `resources`, `podDisruptionBudget`, `networkPolicy` (`allowedFrom`), `serviceMonitor` (needs `config.metricsPort`), `nodeSelector`, `tolerations`, `affinity`, `topologySpreadConstraints`. `helm template` renders each; **not run** in a cluster: the NetworkPolicy and the ServiceMonitor (no Prometheus operator there).
 
 ## Upgrade, and take it away

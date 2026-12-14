@@ -61,7 +61,8 @@ const usage = `usage: godepot <command>
   check        try the store: a write of unknown length, a link, a range, a listing, a delete
   reconcile    compare the store with the database; with -fix, remove the keys that nothing names
   verify       check that every live blob of the database has its bytes in the store, and name what is missing; changes nothing (run it after a restore)
-  reseal       seal the passwords of the database with the key of another file, made when it is not there: reseal NEWFILE
+  reseal       seal the passwords of the database with the key of another file, made when it is not there: reseal NEWFILE; or move them to or from hsmgate: reseal -to hsmgate-rows|local [-dry-run]
+  seal-blobgate-secret  seal the secret of the tenant with hsmgate: the secret is the first line of the standard input; prints the ciphertext for GODEPOT_BLOBGATE_SECRET_SEALED
   reset-seal-key  when the seal key is lost: remove the passwords sealed with it, so that a new key is taken: reset-seal-key -yes
   version      print the version
 
@@ -92,6 +93,8 @@ func run(args []string, env func(string) string, stdout, stderr io.Writer) int {
 		return 0
 	case "hash-password": // needs no setting and no database: it can be run anywhere
 		return hashPassword(args, stdin, stdout, stderr)
+	case "seal-blobgate-secret": // needs only the settings of hsmgate and the tenant: no database, no blobgate
+		return sealBlobgateSecret(args, env, stdin, stdout, stderr)
 	case "serve", "validate", "migrate", "check", "reconcile", "verify", "new-account", "new-token", "set-password", "reseal", "reset-seal-key":
 	default:
 		fmt.Fprintf(stderr, "godepot: no command %q\n\n%s", cmd, usage)
@@ -108,6 +111,8 @@ func run(args []string, env func(string) string, stdout, stderr io.Writer) int {
 	acts := fs.String("actions", "", "new-token: what the token may do: read, write, delete, promote, admin, separated by commas")
 	note := fs.String("note", "", "new-token: a note for the list of tokens")
 	yes := fs.Bool("yes", false, "reset-seal-key: do it (without it nothing is removed)")
+	to := fs.String("to", "", "reseal: move the passwords to the mode hsmgate-rows or local, instead of to the key of another file")
+	dry := fs.Bool("dry-run", false, "reseal -to: open and seal every password to try it, and write nothing")
 	// flags may follow the name, as in `new-account ci-build -robot`
 	var rest []string
 	for {
@@ -132,8 +137,20 @@ func run(args []string, env func(string) string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "godepot reset-seal-key: this removes every password kept in the database (they must be given again); stop the replicas and say -yes to do it")
 		return exitUsage
 	}
-	if cmd == "reseal" && len(rest) != 1 {
-		fmt.Fprintf(stderr, "godepot: reseal takes the path of the new key file\n\n%s", usage)
+	if (*to != "" || *dry) && cmd != "reseal" {
+		fmt.Fprintln(stderr, "godepot: -to and -dry-run are for reseal")
+		return exitUsage
+	}
+	if *dry && *to == "" {
+		fmt.Fprintln(stderr, "godepot reseal: -dry-run goes with -to hsmgate-rows or -to local")
+		return exitUsage
+	}
+	if cmd == "reseal" && *to != "" && *to != seal.ModeRows && *to != seal.ModeLocal {
+		fmt.Fprintf(stderr, "godepot reseal: -to is %s or %s\n", seal.ModeRows, seal.ModeLocal)
+		return exitUsage
+	}
+	if cmd == "reseal" && ((*to == "" && len(rest) != 1) || (*to != "" && len(rest) != 0)) {
+		fmt.Fprintf(stderr, "godepot: reseal takes the path of the new key file, or -to hsmgate-rows|local and no path\n\n%s", usage)
 		return exitUsage
 	}
 	if cmd != "new-account" && cmd != "new-token" && cmd != "set-password" && cmd != "reseal" && len(rest) > 0 {
@@ -161,7 +178,9 @@ func run(args []string, env func(string) string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stdout, "the schema of the database is at version %d\n", meta.Version)
 		}
 	case "check":
-		rerr = a.store.Check(ctx)
+		if rerr = a.openTenantSecret(ctx, true); rerr == nil {
+			rerr = a.store.Check(ctx)
+		}
 		if rerr == nil {
 			fmt.Fprintf(stdout, "ok: the store %q of tenant %q can be written, linked, read in ranges, listed and deleted\n", cfg.Store, cfg.Tenant)
 		}
@@ -202,7 +221,11 @@ func run(args []string, env func(string) string, stdout, stderr io.Writer) int {
 		}
 	case "reseal":
 		if rerr = a.start(ctx, false); rerr == nil {
-			rerr = a.reseal(ctx, rest[0])
+			if *to != "" {
+				rerr = a.resealTo(ctx, *to, *dry)
+			} else {
+				rerr = a.reseal(ctx, rest[0])
+			}
 		}
 	case "reset-seal-key":
 		if rerr = a.start(ctx, false); rerr == nil {
@@ -272,6 +295,15 @@ type app struct {
 	lastCleanup time.Time
 	// keyWait is how long serve waits, alive and not ready, for a seal key that is not right, before it ends.
 	keyWait time.Duration
+	// hsm is the client of hsmgate, made at the first use; hsmErr is why it could not be made.
+	hsmOnce sync.Once
+	hsm     *seal.Hsmgate
+	hsmErr  error
+	// hsmWait is how long a start waits for hsmgate before it ends.
+	hsmWait time.Duration
+	// tenantOpened says that the sealed secret of the tenant was opened (or there was none).
+	tenantMu     sync.Mutex
+	tenantOpened bool
 	// usersSum is of the contents of the users file in use.
 	usersMu  sync.Mutex
 	usersSum [sha256.Size]byte
@@ -294,7 +326,7 @@ type appMetrics struct {
 
 func newApp(cfg *Config, out, errOut io.Writer) *app {
 	reg := metrics.New()
-	a := &app{cfg: cfg, reg: reg, keyWait: keyWait, out: out, errOut: errOut, log: slog.New(slog.NewJSONHandler(errOut, nil))}
+	a := &app{cfg: cfg, reg: reg, keyWait: keyWait, hsmWait: 2 * time.Minute, out: out, errOut: errOut, log: slog.New(slog.NewJSONHandler(errOut, nil))}
 	a.m = &appMetrics{
 		passes:     reg.Counter("godepot_collect_passes_total", "Passes of the collector that this replica made while holding the lease.", ""),
 		passErrors: reg.Counter("godepot_collect_errors_total", "Passes of the collector that ended with an error.", ""),
@@ -384,6 +416,9 @@ func (a *app) start(ctx context.Context, checkStore bool) error {
 	if err := a.waitDB(ctx); err != nil {
 		return err
 	}
+	if err := a.openTenantSecret(ctx, true); err != nil {
+		return err
+	}
 	if err := meta.Migrate(ctx, a.db); err != nil {
 		return err
 	}
@@ -411,7 +446,7 @@ const keyWait = 30 * time.Second
 // When the key is put right in that time (or the database's key is reset) it goes on; else it ends with the error.
 func (a *app) awaitSealKey(ctx context.Context) error {
 	err := a.openSealKey(ctx)
-	if !errors.Is(err, seal.ErrWrongKey) {
+	if !errors.Is(err, seal.ErrWrongKey) && !errors.Is(err, seal.ErrWrongMode) {
 		return err
 	}
 	a.log.Error("the seal key is not right: waiting before the end", "wait", a.keyWait.String(), "error", err.Error())
@@ -456,6 +491,17 @@ func notReady(w http.ResponseWriter, check string) {
 
 // openSealKey takes the key of the file for the database, or makes it for a database that has none.
 func (a *app) openSealKey(ctx context.Context) error {
+	if a.cfg.SealMode == seal.ModeRows {
+		h, err := a.hsmgate()
+		if err != nil {
+			return err
+		}
+		if err := a.untilHsmgate(ctx, "the seal test", func() error { return seal.OpenRows(ctx, a.db, h, time.Now()) }); err != nil {
+			return fmt.Errorf("the seal mode %s: %w", seal.ModeRows, err)
+		}
+		a.secrets.Hsm, a.secrets.Key = h, nil
+		return nil
+	}
 	if a.cfg.SealKeyFile == "" {
 		return errNoSealKey
 	}
@@ -586,14 +632,32 @@ func (a *app) validate(ctx context.Context) error {
 	} else {
 		fmt.Fprintf(a.out, "settings of the database: ok (%d repositories, %d rights)\n", len(set.Repositories), len(set.Grants))
 	}
-	if a.cfg.SealKeyFile == "" {
-		return errNoSealKey
+	if a.cfg.SealMode == seal.ModeRows {
+		h, err := a.hsmgate()
+		if err != nil {
+			return err
+		}
+		state, err := seal.InspectRows(ctx, a.db, h)
+		if err != nil {
+			return fmt.Errorf("the seal mode %s: %w", seal.ModeRows, err)
+		}
+		fmt.Fprintln(a.out, "seal: "+state)
+	} else {
+		if a.cfg.SealKeyFile == "" {
+			return errNoSealKey
+		}
+		state, err := seal.Inspect(ctx, a.db, a.cfg.SealKeyFile)
+		if err != nil {
+			return fmt.Errorf("the seal key: %w", err)
+		}
+		fmt.Fprintln(a.out, "seal key: "+state)
 	}
-	state, err := seal.Inspect(ctx, a.db, a.cfg.SealKeyFile)
-	if err != nil {
-		return fmt.Errorf("the seal key: %w", err)
+	if a.cfg.SecretSealed != "" {
+		if err := a.openTenantSecret(ctx, false); err != nil {
+			return err
+		}
+		fmt.Fprintln(a.out, "blobgate secret: sealed by hsmgate, and opened")
 	}
-	fmt.Fprintln(a.out, "seal key: "+state)
 	if err := a.store.Check(ctx); err != nil {
 		return fmt.Errorf("the store cannot be used: %w", err)
 	}

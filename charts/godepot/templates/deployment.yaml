@@ -1,6 +1,9 @@
 {{- if not .Values.rqliteUrl }}{{- fail "rqliteUrl is required: the rqlite (a cluster of at least two nodes) that godepot keeps its records in" }}{{- end }}
 {{- if not .Values.blobgate.url }}{{- fail "blobgate.url is required" }}{{- end }}
 {{- if not .Values.blobgate.tenant }}{{- fail "blobgate.tenant is required" }}{{- end }}
+{{- if not (has .Values.sealMode (list "local" "hsmgate-rows")) }}{{- fail "sealMode is local or hsmgate-rows" }}{{- end }}
+{{- $hsm := or (eq .Values.sealMode "hsmgate-rows") .Values.hsmgate.secretSealed }}
+{{- if and $hsm (or (not .Values.hsmgate.url) (not .Values.hsmgate.key) (not .Values.hsmgate.existingSecret)) }}{{- fail "hsmgate.url, hsmgate.key and hsmgate.existingSecret (tls.crt and tls.key: the client certificate) are required with sealMode: hsmgate-rows or hsmgate.secretSealed" }}{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -45,8 +48,25 @@ spec:
             - {name: GODEPOT_RQLITE_URL, value: {{ .Values.rqliteUrl | quote }}}
             - {name: GODEPOT_BLOBGATE_URL, value: {{ .Values.blobgate.url | quote }}}
             - {name: GODEPOT_BLOBGATE_TENANT, value: {{ .Values.blobgate.tenant | quote }}}
+            {{- if .Values.hsmgate.secretSealed }}
+            - {name: GODEPOT_BLOBGATE_SECRET_SEALED_FILE, value: /etc/godepot/secrets/blobgateSecretSealed}
+            {{- else }}
             - {name: GODEPOT_BLOBGATE_SECRET_FILE, value: /etc/godepot/secrets/blobgateSecret}
+            {{- end }}
+            {{- if eq .Values.sealMode "local" }}
             - {name: GODEPOT_SEAL_KEY_FILE, value: /etc/godepot/secrets/sealKey}
+            {{- else }}
+            - {name: GODEPOT_SEAL_MODE, value: {{ .Values.sealMode | quote }}}
+            {{- end }}
+            {{- if $hsm }}
+            - {name: GODEPOT_HSMGATE_URL, value: {{ .Values.hsmgate.url | quote }}}
+            - {name: GODEPOT_HSMGATE_KEY, value: {{ .Values.hsmgate.key | quote }}}
+            - {name: GODEPOT_HSMGATE_CERT, value: /etc/godepot/hsmgate/tls.crt}
+            - {name: GODEPOT_HSMGATE_KEYFILE, value: /etc/godepot/hsmgate/tls.key}
+            {{- if .Values.hsmgate.ca }}
+            - {name: GODEPOT_HSMGATE_CA, value: /etc/godepot/hsmgate/ca.crt}
+            {{- end }}
+            {{- end }}
             - {name: GODEPOT_PORT, value: {{ .Values.config.port | toString | quote }}}
             {{- if .Values.blobgate.store }}
             - {name: GODEPOT_BLOBGATE_STORE, value: {{ .Values.blobgate.store | quote }}}
@@ -82,14 +102,23 @@ spec:
             {{- if .Values.tls.existingSecret }}
             - {name: tls, mountPath: /etc/godepot/tls, readOnly: true}
             {{- end }}
+            {{- if $hsm }}
+            - {name: hsmgate, mountPath: /etc/godepot/hsmgate, readOnly: true}
+            {{- end }}
       volumes:
         - name: secrets
           secret:
             secretName: {{ include "godepot.secret" . }}
             defaultMode: 0440
             items:
+              {{- if .Values.hsmgate.secretSealed }}
+              - {key: blobgateSecretSealed, path: blobgateSecretSealed}
+              {{- else }}
               - {key: blobgateSecret, path: blobgateSecret}
+              {{- end }}
+              {{- if eq .Values.sealMode "local" }}
               - {key: sealKey, path: sealKey}
+              {{- end }}
         {{- if .Values.usersFileSecret }}
         - name: users
           secret: {secretName: {{ .Values.usersFileSecret | quote }}, defaultMode: 0440, items: [{key: users.yaml, path: users.yaml}]}
@@ -97,6 +126,10 @@ spec:
         {{- if .Values.tls.existingSecret }}
         - name: tls
           secret: {secretName: {{ .Values.tls.existingSecret | quote }}, defaultMode: 0440}
+        {{- end }}
+        {{- if $hsm }}
+        - name: hsmgate
+          secret: {secretName: {{ .Values.hsmgate.existingSecret | quote }}, defaultMode: 0440}
         {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector: {{- toYaml . | nindent 8 }}
