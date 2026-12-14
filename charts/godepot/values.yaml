@@ -28,7 +28,8 @@ blobgate:
 existingSecret: ""
 secrets:
   blobgateSecret: ""     # the secret of the tenant in blobgate, at least 16 characters
-  sealKey: ""
+  blobgateSecretSealed: "" # with hsmgate.secretSealed: that secret sealed by hsmgate, in place of blobgateSecret
+  sealKey: ""            # not needed with sealMode: hsmgate-rows
 
 # Settings (docs/configuration.md); a number of 0 is the program's own default
 config:
@@ -46,6 +47,17 @@ usersFileSecret: ""
 # HTTPS (docs/tls.md): the name of a Secret of type kubernetes.io/tls (tls.crt with the chain, tls.key); empty: plain HTTP, and tokens and passwords go in the clear inside the cluster
 tls:
   existingSecret: ""
+
+# hsmgate (docs/hsmgate.md): seal the passwords that godepot keeps in the database, and the secret of the tenant, with a key that stays in hsmgate.
+#   sealMode: local          the seal key is the sealKey of the Secret above (the default)
+#   sealMode: hsmgate-rows   each password is sealed by hsmgate; no sealKey is needed. Move an existing database first: `godepot reseal -to hsmgate-rows` (docs/hsmgate.md)
+sealMode: local
+hsmgate:
+  url: ""                # https://hsmgate.NAMESPACE:8443 (required with hsmgate-rows or secretSealed)
+  key: ""                # the name of the key in hsmgate; its allow: must cover godepot/seal/v1| and godepot/blobgate-secret/v1|
+  existingSecret: ""     # a Secret with tls.crt and tls.key: the client certificate that hsmgate knows godepot by (required with hsmgate-rows or secretSealed)
+  ca: false              # that Secret also has ca.crt, the CA that signed hsmgate's certificate (else the system's roots are used)
+  secretSealed: false    # the Secret holds blobgateSecretSealed (the output of `godepot seal-blobgate-secret`) in place of blobgateSecret
 
 # More environment: the passwords of upstreams and of the directory (GODEPOT_CRED_*, docs/secrets.md), and anything else the settings name.
 # Lists as in a container: `env: [{name: GODEPOT_CRED_HUB, valueFrom: {secretKeyRef: {name: hub, key: password}}}]`

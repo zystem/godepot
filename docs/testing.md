@@ -202,6 +202,7 @@ log       ok       neither password, nor the token, is in the log of the program
 |---|---|
 | `GODEPOT_RQLITE_URL` | The rqlite cluster of the tests, at least two nodes. Without it the tests that need a database skip; with a single node they fail. |
 | `GODEPOT_BLOBGATE_URL`, `GODEPOT_BLOBGATE_TENANT`, `GODEPOT_BLOBGATE_SECRET`, `GODEPOT_BLOBGATE_STORE` | A real blobgate for the tests of the blob layer. Without them the layer is tested over a store in memory that links as blobgate does. With them the whole suite runs over blobgate, and each test first removes every key of the tenant. |
+| `GODEPOT_TEST_HSMGATE_BIN` | The program of a release of hsmgate (`hsmgate-linux-amd64`). With it `TestHsmgateModesWithTheRealService` runs godepot against `hsmgate dev` (a software token, TLS 1.3, a client certificate): the tenant secret sealed, the passwords moved to hsmgate and back, hsmgate stopped and started. Without it that test **skips and says so**; the same run against a stand-in of the service (`TestHsmgateModes`) needs nothing. CI fetches the release with `tools/test/fetch-hsmgate.py VERSION DIR` (it checks the keyless signature with `cosign`) and sets this. |
 | `GODEPOT_RACE_N` | Rounds of the race tests (default 150). |
 | `GODEPOT_BIG_MIB` | Runs `TestBigObject`: a stream of this many MiB through the layer. Skipped without it. |
 | `GODEPOT_OCI_CACHE` | Where `tools/test/oci-run.sh` keeps the conformance suite it fetched and built (default `$TMPDIR/godepot-oci-cache`). |

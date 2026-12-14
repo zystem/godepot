@@ -4,6 +4,8 @@ How-to. godepot shows two kinds of password to others: that of the service accou
 
 ## The seal key
 
+
+**With hsmgate** the key is not a file of ours at all: [hsmgate.md](hsmgate.md) (`GODEPOT_SEAL_MODE=hsmgate-rows`). This page is the default, the mode `local`; `godepot reseal -to hsmgate-rows` moves between them.
 - `GODEPOT_SEAL_KEY_FILE` is **required** for `serve` and `validate`: the path of a file with the key (32 random bytes in base64). The key is never in the database.
 - When the database has no key yet and the file is not there, `serve` **makes it** (mode 0600) and logs a warning. The directory must be on a disk that lasts: in a container, a volume.
 - The database keeps a check value of the key. From then on **only that key is taken**, and no new one is ever made: with no file or another file, `serve` stops and says so.

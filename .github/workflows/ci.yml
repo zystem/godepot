@@ -9,6 +9,8 @@ permissions:
 env:
   # renovate: datasource=docker depName=ghcr.io/zystem/blobgate
   BLOBGATE_IMAGE: ghcr.io/zystem/blobgate:0.18.0
+  # the release of hsmgate that cmd/godepot/hsmgate_test.go runs the program against (fetched and its signature checked by tools/test/fetch-hsmgate.py)
+  HSMGATE_VERSION: 0.12.4
 
 jobs:
   test:
@@ -24,6 +26,8 @@ jobs:
       - run: go vet ./...
       - run: helm lint charts/godepot -f tools/test/chart-values.yaml
       - run: helm template godepot charts/godepot -f tools/test/chart-values.yaml --namespace ci
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - run: python3 -I tools/test/fetch-hsmgate.py "$HSMGATE_VERSION" "$RUNNER_TEMP/hsmgate"
       # the stand's rqlites are clusters of three, reached through one address that sends each connection to a ready node in turn (tools/rqcluster); the image is rqtest.Image
       - name: "tests, with real rqlite clusters and a real blobgate (tools/test/blobgate-stand.sh); one package at a time, they share a database"
         run: |

@@ -82,7 +82,7 @@ func TestCredentialsByTheAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	other := *store
+	other := &seal.Store{DB: store.DB, Key: store.Key, Now: store.Now}
 	if _, err := other.Reseal(context.Background(), next); err != nil {
 		t.Fatal(err)
 	}

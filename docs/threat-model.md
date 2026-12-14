@@ -32,6 +32,7 @@ Explanation. The assets, who may attack, what answers it and what is left. Made 
 | Outgoing: upstreams, JWKS of issuers, the directory, rqlite, blobgate | — | see the table above |
 | The settings (API) and the environment | an admin token; the operator of the machine | checked as a whole; secrets are not in the settings; only `GODEPOT_CRED_` variables can be named. **An admin can make the server ask any address**, private ones with `allow_private` |
 | The users file (`GODEPOT_USERS_FILE`) | the operator | read strictly, 1 MiB at most; who writes it gives any right, but makes no admin account; its hashes can be guessed by who reads it: keep its mode closed |
+| The key of hsmgate (`GODEPOT_HSMGATE_*`, `GODEPOT_SEAL_MODE=hsmgate-rows`: the passwords are sealed in hsmgate and godepot has no key; the client certificate and its key are what opens them: keep them as a secret, and let the key's `allow:` have the two contexts of godepot only; [hsmgate.md](hsmgate.md)) | the operator | whoever has the certificate can open the passwords as godepot does, while hsmgate is reachable; a copy of the database alone cannot |
 | The seal key file (`GODEPOT_SEAL_KEY_FILE`) | the operator; the program makes it, mode 0600 | with the database it opens the sealed passwords: keep its copy apart from the database's backup |
 | Build and release | who can push or tag | CI, one release workflow, signatures |
 

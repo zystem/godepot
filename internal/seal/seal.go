@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zystem/godepot/internal/meta"
@@ -130,6 +131,9 @@ func Open(ctx context.Context, db meta.DB, path string, now time.Time) (key *Key
 	if err != nil {
 		return nil, false, err
 	}
+	if modeOf(have) == ModeRows {
+		return nil, false, wrongMode(have, "")
+	}
 	if have == "" {
 		if key, made, err = MakeKey(path); err != nil {
 			return nil, false, err
@@ -167,6 +171,9 @@ func Inspect(ctx context.Context, db meta.DB, path string) (string, error) {
 			return "", err
 		}
 	}
+	if modeOf(have) == ModeRows {
+		return "", wrongMode(have, "")
+	}
 	key, err := ReadKey(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist) && have == "":
@@ -187,7 +194,55 @@ func Inspect(ctx context.Context, db meta.DB, path string) (string, error) {
 type Store struct {
 	DB  meta.DB
 	Now func() time.Time // default time.Now
-	Key *Key             // set before the program serves
+	Key *Key             // the mode local: set before the program serves
+	Hsm *Hsmgate         // the mode hsmgate-rows (Key is then nil): set before the program serves
+
+	mu     sync.Mutex
+	opened map[string]openedRow // hsmgate-rows: the last ciphertext of a name that was opened or sealed here, and its value
+}
+
+// openedRow is kept for as long as the ciphertext in the database is the same: the same ciphertext is the same value, so hsmgate is asked only for a row that changed. No hash of the value is kept.
+type openedRow struct{ sealed, value string }
+
+// Mode is the mode this store is set to: ModeLocal, ModeRows, or "" when it has none yet.
+func (s *Store) Mode() string {
+	switch {
+	case s.Hsm != nil:
+		return ModeRows
+	case s.Key != nil:
+		return ModeLocal
+	}
+	return ""
+}
+
+func (s *Store) sealer() (sealer, error) {
+	switch {
+	case s.Hsm != nil:
+		return s.Hsm, nil
+	case s.Key != nil:
+		return localSealer{s.Key}, nil
+	}
+	return nil, ErrNoKey
+}
+
+func (s *Store) remember(name, sealed, value string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.opened == nil {
+		s.opened = map[string]openedRow{}
+	}
+	s.opened[name] = openedRow{sealed, value}
+}
+
+func (s *Store) forget(names ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, n := range names {
+		delete(s.opened, n)
+	}
+	if len(names) == 0 {
+		s.opened = nil
+	}
 }
 
 // Info is what may be told of a secret: never the secret.
@@ -222,34 +277,59 @@ func (k *Key) open(name, sealed string) (string, error) {
 }
 
 // current stops a list of statements when the database has got another key meanwhile: nothing is written with an old one.
-func current(k *Key) meta.Stmt {
-	return meta.Guard("seal_changed", `SELECT 1 FROM seal WHERE id = 1 AND check_value = ?`, k.check)
+func current(check string) meta.Stmt {
+	return meta.Guard("seal_changed", `SELECT 1 FROM seal WHERE id = 1 AND check_value = ?`, check)
 }
 
-// Set keeps the secret of a name, in the place of the one there was.
+// Set keeps the secret of a name, in the place of the one there was. In the mode hsmgate-rows it needs hsmgate (ErrUnavailable when it cannot be reached).
 func (s *Store) Set(ctx context.Context, name, value, by string) error {
-	if s.Key == nil {
-		return ErrNoKey
+	sl, err := s.sealer()
+	if err != nil {
+		return err
 	}
-	_, err := s.DB.Exec(ctx, current(s.Key), meta.S(`INSERT INTO secrets (name, sealed, set_by, set_at) VALUES (?, ?, ?, ?) ON CONFLICT (name) DO UPDATE SET sealed = excluded.sealed, set_by = excluded.set_by, set_at = excluded.set_at`,
-		name, s.Key.seal(name, value), by, s.now().Unix()))
+	sealed, err := sl.seal(ctx, name, value)
+	if err != nil {
+		return err
+	}
+	_, err = s.DB.Exec(ctx, current(sl.checkValue()), meta.S(`INSERT INTO secrets (name, sealed, set_by, set_at) VALUES (?, ?, ?, ?) ON CONFLICT (name) DO UPDATE SET sealed = excluded.sealed, set_by = excluded.set_by, set_at = excluded.set_at`,
+		name, sealed, by, s.now().Unix()))
 	if why, refused := meta.RefusedBy(err); refused && why == "seal_changed" {
 		return fmt.Errorf("%w: restart this replica with the new one", ErrWrongKey)
+	}
+	if err == nil && s.Hsm != nil {
+		s.remember(name, sealed, value)
 	}
 	return err
 }
 
-// Get is the secret of a name; found is false when there is none.
+// Get is the secret of a name; found is false when there is none. In the mode hsmgate-rows hsmgate is asked only when the ciphertext of the row is not the one opened last (ErrUnavailable
+// when it has to be and hsmgate cannot be reached); a value that was opened stays in memory for as long as its row does not change.
 func (s *Store) Get(ctx context.Context, name string) (value string, found bool, err error) {
 	rows, err := s.DB.Query(ctx, meta.S(`SELECT sealed FROM secrets WHERE name = ?`, name))
 	if err != nil || len(rows) == 0 {
+		if err == nil {
+			s.forget(name)
+		}
 		return "", false, err
 	}
-	if s.Key == nil {
-		return "", false, ErrNoKey
-	}
-	if value, err = s.Key.open(name, meta.Str(rows[0][0])); err != nil {
+	sl, err := s.sealer()
+	if err != nil {
 		return "", false, err
+	}
+	sealed := meta.Str(rows[0][0])
+	if s.Hsm != nil {
+		s.mu.Lock()
+		o, ok := s.opened[name]
+		s.mu.Unlock()
+		if ok && o.sealed == sealed {
+			return o.value, true, nil
+		}
+	}
+	if value, err = sl.open(ctx, name, sealed); err != nil {
+		return "", false, err
+	}
+	if s.Hsm != nil {
+		s.remember(name, sealed, value)
 	}
 	return value, true, nil
 }
@@ -257,6 +337,9 @@ func (s *Store) Get(ctx context.Context, name string) (value string, found bool,
 // Delete forgets the secret of a name; it is no error when there is none.
 func (s *Store) Delete(ctx context.Context, name string) error {
 	_, err := s.DB.Exec(ctx, meta.S(`DELETE FROM secrets WHERE name = ?`, name))
+	if err == nil {
+		s.forget(name)
+	}
 	return err
 }
 
@@ -278,28 +361,62 @@ func (s *Store) Reseal(ctx context.Context, next *Key) (int, error) {
 	if s.Key == nil {
 		return 0, ErrNoKey
 	}
+	n, err := s.Convert(ctx, localSealer{s.Key}, localSealer{next}, false)
+	if err != nil {
+		return 0, err
+	}
+	s.Key = next
+	return n, nil
+}
+
+// Convert moves every secret from one way of sealing to another and makes it the mode of the database, all together or not at all (the mode kept in the database changes in the same list). Each
+// value is opened with the old way, sealed with the new, and opened again with the new: what does not come back the same is not written. A row that was changed since it was read stops the whole list,
+// and so does a row added meanwhile. With dry nothing is written (the values are still sealed and opened, so hsmgate is tried). It returns how many secrets there are.
+func (s *Store) Convert(ctx context.Context, from, to sealer, dry bool) (int, error) {
+	have, err := stored(ctx, s.DB)
+	if err != nil {
+		return 0, err
+	}
+	if have != "" && have != from.checkValue() {
+		return 0, fmt.Errorf("%w: the database is not sealed the way the move starts from", ErrWrongMode)
+	}
 	rows, err := s.DB.Query(ctx, meta.S(`SELECT name, sealed FROM secrets`))
 	if err != nil {
 		return 0, err
 	}
-	list := []meta.Stmt{current(s.Key)}
+	var list []meta.Stmt
+	if have != "" {
+		list = append(list, current(have))
+	}
 	for _, r := range rows {
 		name, old := meta.Str(r[0]), meta.Str(r[1])
-		value, err := s.Key.open(name, old)
+		value, err := from.open(ctx, name, old)
 		if err != nil {
 			return 0, err
 		}
-		// A secret that was changed since it was read stops the whole list.
+		sealed, err := to.seal(ctx, name, value)
+		if err != nil {
+			return 0, err
+		}
+		back, err := to.open(ctx, name, sealed)
+		if err != nil {
+			return 0, fmt.Errorf("the secret %q was sealed and could not be opened again, nothing is written: %w", name, err)
+		}
+		if back != value {
+			return 0, fmt.Errorf("the secret %q came back other than it was sealed, nothing is written", name)
+		}
 		list = append(list, meta.Guard("secret_changed", `SELECT 1 FROM secrets WHERE name = ? AND sealed = ?`, name, old),
-			meta.S(`UPDATE secrets SET sealed = ? WHERE name = ?`, next.seal(name, value), name))
+			meta.S(`UPDATE secrets SET sealed = ? WHERE name = ?`, sealed, name))
 	}
-	// And one that was added meanwhile would be left with the old key.
+	if dry {
+		return len(rows), nil
+	}
 	list = append(list, meta.Guard("secret_changed", `SELECT 1 WHERE (SELECT COUNT(*) FROM secrets) = ?`, len(rows)),
-		meta.S(`UPDATE seal SET check_value = ?, at = ? WHERE id = 1`, next.check, s.now().Unix()))
+		meta.S(`INSERT INTO seal (id, check_value, at) VALUES (1, ?, ?) ON CONFLICT (id) DO UPDATE SET check_value = excluded.check_value, at = excluded.at`, to.checkValue(), s.now().Unix()))
 	if _, err := s.DB.Exec(ctx, list...); err != nil {
 		return 0, err
 	}
-	s.Key = next
+	s.forget()
 	return len(rows), nil
 }
 
@@ -313,6 +430,7 @@ func (s *Store) Reset(ctx context.Context) ([]string, error) {
 	if _, err := s.DB.Exec(ctx, meta.S(`DELETE FROM secrets`), meta.S(`DELETE FROM seal`)); err != nil {
 		return nil, err
 	}
+	s.forget()
 	names := []string{}
 	for _, i := range list {
 		names = append(names, i.Name)

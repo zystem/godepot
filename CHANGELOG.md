@@ -4,6 +4,9 @@ All notable changes. The form is that of [Keep a Changelog](https://keepachangel
 
 ## [Unreleased]
 
+### Added
+* **Secrets sealed by hsmgate** ([docs/hsmgate.md](docs/hsmgate.md)). `GODEPOT_SEAL_MODE=hsmgate-rows` (with `GODEPOT_HSMGATE_URL`, `_KEY`, `_CERT`, `_KEYFILE`, `_CA`) seals each password of an upstream and of the directory in hsmgate, so godepot has **no key file**; the mode and the name of the key are kept in the database and a replica set to another one stops and says how to move. `godepot reseal -to hsmgate-rows|local [-dry-run]` moves every password in one transaction (each is opened again before it is written). hsmgate is asked only when the ciphertext of a row is not the one opened last; with hsmgate down what is open goes on, and what has to be opened is answered `503` with the code `seal_unavailable` (not asked again for 3 seconds; a start waits up to two minutes). `GODEPOT_BLOBGATE_SECRET_SEALED` and `godepot seal-blobgate-secret` keep the secret of the tenant sealed too. The default stays the mode `local` with the key file. Uses `github.com/zystem/hsmgate/client` v0.1.1. The chart takes `sealMode`, `hsmgate.*` and `hsmgate.secretSealed`. Run against hsmgate 0.12.4 as `hsmgate dev` runs it (`TestHsmgateModesWithTheRealService`, also in CI: `tools/test/fetch-hsmgate.py`); not run on a card or in a cluster.
+
 ## [0.10.0] - 2026-12-14
 
 A Helm chart, a backup page with `godepot verify`, a shorter wait for a hung call to rqlite, and a production checklist.
