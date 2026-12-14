@@ -289,20 +289,20 @@ func Size(url string) (int, error) {
 	return len(s.Store.Nodes), nil
 }
 
-// URL is the rqlite the tests use: GODEPOT_RQLITE_URL, made by tools/test/blobgate-stand.sh. The test is skipped when it is not set, and fails when it is a single node: a single node has no
+// URL is the rqlite the tests use: GODEPOT_RQLITE_URL, made by tools/test/blobgate-stand.py. The test is skipped when it is not set, and fails when it is a single node: a single node has no
 // forwarding to a leader and no election, so it is not a test of what the program meets.
 func URL(t testing.TB) string {
 	t.Helper()
 	url := os.Getenv("GODEPOT_RQLITE_URL")
 	if url == "" {
-		t.Skip("GODEPOT_RQLITE_URL is not set: this is tested against a real rqlite cluster (tools/test/blobgate-stand.sh)")
+		t.Skip("GODEPOT_RQLITE_URL is not set: this is tested against a real rqlite cluster (tools/test/blobgate-stand.py)")
 	}
 	n, err := Size(url)
 	if err != nil {
 		t.Fatalf("the rqlite at GODEPOT_RQLITE_URL does not say its size: %v", err)
 	}
 	if n < 2 {
-		t.Fatalf("the rqlite at GODEPOT_RQLITE_URL has %d node: the tests need a cluster of at least two (tools/test/blobgate-stand.sh starts one)", n)
+		t.Fatalf("the rqlite at GODEPOT_RQLITE_URL has %d node: the tests need a cluster of at least two (tools/test/blobgate-stand.py starts one)", n)
 	}
 	return url
 }

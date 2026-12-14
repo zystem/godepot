@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # The proof of the passwords of local accounts (step 8 of the plan, part 1), run against the program: `set-password` reads the password from the standard input; the password is the password of basic
 # authentication for the data of the account (not for the admin API); POST /api/v1/login gives a token for it; five wrong passwords lock the account; and the real `npm login` (through a terminal, as a person
-# types it) gets a token from the registry and publishes with it. It needs the stand of blobgate-stand.sh, npm and python3:
-#   eval "$(tools/test/blobgate-stand.sh start)"
+# types it) gets a token from the registry and publishes with it. It needs the stand of blobgate-stand.py, npm and python3:
+#   eval "$(tools/test/blobgate-stand.py start)"
 #   tools/test/login-run.sh
 # It starts the program on port 19090 (metrics 19092), prints one line for each, and exits 1 when anything failed.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
-: "${GODEPOT_RQLITE_URL:?run the stand first: eval \"\$(tools/test/blobgate-stand.sh start)\"}"
+: "${GODEPOT_RQLITE_URL:?run the stand first: eval \"\$(tools/test/blobgate-stand.py start)\"}"
 : "${GODEPOT_BLOBGATE_URL:?run the stand first}"
 work="$(mktemp -d)"
 port=19090 mport=19092 fail=0

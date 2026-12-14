@@ -54,10 +54,10 @@ func TestSettingsThatAreWrongStopTheCommand(t *testing.T) {
 	}
 }
 
-// With the database and blobgate of tools/test/blobgate-stand.sh: the commands, from outside.
+// With the database and blobgate of tools/test/blobgate-stand.py: the commands, from outside.
 func TestCommandsAgainstTheStand(t *testing.T) {
 	if os.Getenv("GODEPOT_BLOBGATE_URL") == "" || os.Getenv("GODEPOT_RQLITE_URL") == "" {
-		t.Skip("GODEPOT_BLOBGATE_URL and GODEPOT_RQLITE_URL are not set (tools/test/blobgate-stand.sh)")
+		t.Skip("GODEPOT_BLOBGATE_URL and GODEPOT_RQLITE_URL are not set (tools/test/blobgate-stand.py)")
 	}
 	rqtest.URL(t)
 	keyFile := newSealKey(t)
@@ -151,7 +151,7 @@ func TestOnlyOneReplicaDoesTheBackgroundWork(t *testing.T) {
 func standEnv(t *testing.T) {
 	t.Helper()
 	if os.Getenv("GODEPOT_BLOBGATE_URL") == "" || os.Getenv("GODEPOT_RQLITE_URL") == "" {
-		t.Skip("GODEPOT_BLOBGATE_URL and GODEPOT_RQLITE_URL are not set (tools/test/blobgate-stand.sh)")
+		t.Skip("GODEPOT_BLOBGATE_URL and GODEPOT_RQLITE_URL are not set (tools/test/blobgate-stand.py)")
 	}
 	rqtest.URL(t)
 	newSealKey(t)

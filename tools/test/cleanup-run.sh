@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # The proof of cleanup and the trash (step 7 of the plan), run against the program with a real rqlite and blobgate: a raw repository with a policy that removes everything but what a pattern keeps, a
 # dry report, then the policy with enforce, run by the program itself in the background; the files are gone, the items are in the trash and still hold their bytes; one is restored with curl, the rest are
-# emptied, and the bytes the report said would be freed are gone from the store. It needs the stand of blobgate-stand.sh:
-#   eval "$(tools/test/blobgate-stand.sh start)"
+# emptied, and the bytes the report said would be freed are gone from the store. It needs the stand of blobgate-stand.py:
+#   eval "$(tools/test/blobgate-stand.py start)"
 #   tools/test/cleanup-run.sh
 # It starts the program on port 18890 (metrics 18892), prints one line for each, and exits 1 when anything failed.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
-: "${GODEPOT_RQLITE_URL:?run the stand first: eval \"\$(tools/test/blobgate-stand.sh start)\"}"
+: "${GODEPOT_RQLITE_URL:?run the stand first: eval \"\$(tools/test/blobgate-stand.py start)\"}"
 : "${GODEPOT_BLOBGATE_URL:?run the stand first}"
 work="$(mktemp -d)"
 port=18890 mport=18892 fail=0

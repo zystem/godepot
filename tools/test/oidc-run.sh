@@ -2,13 +2,13 @@
 # The proof of the exchange of a CI job's token (step 8 of the plan, A3), run against the program. The issuer is not our code: `openssl` makes its key and signs the job's tokens and a web server of
 # python3 publishes the discovery document and the keys. A token is exchanged for one of godepot, which publishes a file with it; tokens that are not good are refused. The last line reads the keys of the
 # real issuer of GitHub Actions (it needs the network): a token that names it and has a real key id but is signed by us must be refused as not signed right, which shows that the keys were read.
-# It needs the stand of blobgate-stand.sh, openssl, python3 and curl:
-#   eval "$(tools/test/blobgate-stand.sh start)"
+# It needs the stand of blobgate-stand.py, openssl, python3 and curl:
+#   eval "$(tools/test/blobgate-stand.py start)"
 #   tools/test/oidc-run.sh
 # It starts the program on port 19190 (metrics 19192) and the issuer on 19191, prints one line for each, and exits 1 when anything that ran failed; what needs the network says skipped.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
-: "${GODEPOT_RQLITE_URL:?run the stand first: eval \"\$(tools/test/blobgate-stand.sh start)\"}"
+: "${GODEPOT_RQLITE_URL:?run the stand first: eval \"\$(tools/test/blobgate-stand.py start)\"}"
 : "${GODEPOT_BLOBGATE_URL:?run the stand first}"
 work="$(mktemp -d)"
 port=19190 iport=19191 mport=19192 fail=0

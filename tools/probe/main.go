@@ -1,8 +1,8 @@
 // probe is step 0 of the plan (docs/plan.md): questions about blobgate that godepot stands on, asked with the real thing. It is not part of the program and not tested; each subcommand prints what it
-// measured, and docs/step0-probes.md records what was run. It needs the stand of tools/test/blobgate-stand.sh started with the PROGRAM of blobgate (BLOBGATE_BIN), not the image, because it
+// measured, and docs/step0-probes.md records what was run. It needs the stand of tools/test/blobgate-stand.py started with the PROGRAM of blobgate (BLOBGATE_BIN), not the image, because it
 // reads the memory of the process and kills it:
 //
-//	eval "$(BLOBGATE_BIN=/path/to/blobgate GODEPOT_STAND_DIR=/some/disk/stand tools/test/blobgate-stand.sh start)"
+//	eval "$(BLOBGATE_BIN=/path/to/blobgate GODEPOT_STAND_DIR=/some/disk/stand tools/test/blobgate-stand.py start)"
 //	GODEPOT_STAND_DIR=/some/disk/stand go run ./tools/probe big -mib 10240
 //	go run ./tools/probe slow -readers 50
 //	go run ./tools/probe many -n 200000
@@ -52,7 +52,7 @@ func standDir() string {
 func newRig(ctx context.Context) *rig {
 	for _, k := range []string{"GODEPOT_RQLITE_URL", "GODEPOT_BLOBGATE_URL", "GODEPOT_BLOBGATE_TENANT", "GODEPOT_BLOBGATE_SECRET"} {
 		if os.Getenv(k) == "" {
-			fatal("%s is not set: eval the output of tools/test/blobgate-stand.sh start", k)
+			fatal("%s is not set: eval the output of tools/test/blobgate-stand.py start", k)
 		}
 	}
 	r := &rig{db: meta.NewRqlite(os.Getenv("GODEPOT_RQLITE_URL")), dir: standDir()}
@@ -521,7 +521,7 @@ func standCmd(sub string) {
 // back to a state where nothing is held that nobody needs, and a second try must succeed.
 func probeKill(ctx context.Context, r *rig) {
 	if os.Getenv("GODEPOT_STAND_SCRIPT") == "" {
-		if err := os.Setenv("GODEPOT_STAND_SCRIPT", "tools/test/blobgate-stand.sh"); err != nil {
+		if err := os.Setenv("GODEPOT_STAND_SCRIPT", "tools/test/blobgate-stand.py"); err != nil {
 			fatal("%v", err)
 		}
 	}

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The proof of the login at a directory (step 8 of the plan, A1, A4), run against the program and a real directory of yours. It changes nothing in the directory. It needs the stand of blobgate-stand.sh,
+# The proof of the login at a directory (step 8 of the plan, A1, A4), run against the program and a real directory of yours. It changes nothing in the directory. It needs the stand of blobgate-stand.py,
 # curl and python3, and these variables (the names of the users and groups are those of your directory):
 #   L_URL        ldaps://dc.example.com:636, or ldap://dc.example.com:389 (then StartTLS is used)
 #   L_CA         the certificate to trust (PEM): that of the authority (ca.crt) or the server's own (server.crt); given with PUT /api/v1/ldap/ca and removed at the end
@@ -10,12 +10,12 @@
 #   L_USER, L_PW     a person and their password      L_GROUP        a group the person is in (directly, or through others when the filter follows them)
 #   L_OTHER_GROUP    a group the person is not in
 #   L_REFUSED        names that must not get in with L_PW (a disabled one, one with an expired password; spaces between, optional)
-#   eval "$(tools/test/blobgate-stand.sh start)"
+#   eval "$(tools/test/blobgate-stand.py start)"
 #   tools/test/ldap-run.sh
 # It starts the program on port 19290 (metrics 19292), prints one line for each, and exits 1 when anything failed.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
-: "${GODEPOT_RQLITE_URL:?run the stand first: eval \"\$(tools/test/blobgate-stand.sh start)\"}"
+: "${GODEPOT_RQLITE_URL:?run the stand first: eval \"\$(tools/test/blobgate-stand.py start)\"}"
 : "${L_URL:?}" "${L_CA:?}" "${L_BIND_DN:?}" "${L_BIND_PW:?}" "${L_USER_BASE:?}" "${L_USER_FILTER:?}" "${L_GROUP_BASE:?}" "${L_USER:?}" "${L_PW:?}" "${L_GROUP:?}" "${L_OTHER_GROUP:?}"
 work="$(mktemp -d)"
 port=19290 mport=19292 fail=0

@@ -4,10 +4,10 @@ How-to. For a contributor. Written 2026-11-17.
 
 The tests that matter need a real rqlite cluster, and some a real blobgate. Without them they skip, and say so. A single rqlite node is refused: a test given one fails with "the tests need a cluster of at least two". One node never forwards a call to a leader and never elects one, and the faults of both (a call that rqlite itself sends twice) cannot happen there.
 
-The stand needs Docker and Go.
+The stand needs Docker, Go and Python 3 (`tools/test/blobgate-stand.py`, standard library only; it starts no shell).
 
 ```bash
-BLOBGATE_IMAGE=ghcr.io/zystem/blobgate:0.18.0 tools/test/blobgate-stand.sh start
+BLOBGATE_IMAGE=ghcr.io/zystem/blobgate:0.18.0 tools/test/blobgate-stand.py start
 ```
 
 ```
@@ -21,23 +21,23 @@ export GODEPOT_RQLITE_URL=http://127.0.0.1:24801 GODEPOT_BLOBGATE_URL=http://127
 It starts two rqlite clusters of three nodes each (for godepot on `127.0.0.1:24801`, for blobgate on `:24802`) and a blobgate on `:24803` with two directories for nodes and one store with `dedup: "tenant"`, and prints the `export` lines that the tests read. Each cluster is reached through one address that sends each connection to a ready node in turn (its `/readyz`), as a Service of Kubernetes does, so most calls reach a follower and go through its forwarding to the leader. `tools/rqcluster` does that; it is built and started by the stand, and removes its containers when it is stopped. Take the lines into your shell:
 
 ```bash
-eval "$(BLOBGATE_IMAGE=ghcr.io/zystem/blobgate:0.18.0 tools/test/blobgate-stand.sh start)"
+eval "$(BLOBGATE_IMAGE=ghcr.io/zystem/blobgate:0.18.0 tools/test/blobgate-stand.py start)"
 go test -race -count=1 -p 1 ./...
-tools/test/blobgate-stand.sh stop
+tools/test/blobgate-stand.py stop
 ```
 
 `TestRqliteLeaderIsKilled` (in `cmd/godepot`) starts a third cluster of its own, writes files from eight clients, kills the leader with `docker kill` after two seconds, waits for the first write acknowledged after that (up to 20 seconds; the call that was on its way to the dead leader is given up after 5 seconds and sent again, and a call as a whole after 15), and goes on for three more. Every write answered `201` must read back with its bytes, and every answer must be `201` or `503`. It takes 16 to 29 seconds (five runs on 2026-12-12 on one workstation).
 
 `-p 1` is **required**: the packages share one database, and each test drops and makes the tables, so two packages at once break each other.
 
-Instead of an image the stand can use the program: `BLOBGATE_BIN=/path/to/blobgate`. Only then can the stand kill and start it again (`blobgate-stand.sh kill-blobgate`, `start-blobgate`), and the probes of step 0 (`go run ./tools/probe big|slow|many|kill`, [step0-probes.md](step0-probes.md)) need it.
+Instead of an image the stand can use the program: `BLOBGATE_BIN=/path/to/blobgate`. Only then can the stand kill and start it again (`blobgate-stand.py kill-blobgate`, `start-blobgate`), and the probes of step 0 (`go run ./tools/probe big|slow|many|kill`, [step0-probes.md](step0-probes.md)) need it.
 
 ## The OCI door: the conformance suite and the clients
 
 With the stand running and its variables set, `tools/test/oci-run.sh` builds the program, starts it on port 18190 with a repository of the format `oci`, makes an admin account and a token of its own, and runs the **conformance suite** of the OCI distribution specification (fetched and built once into `GODEPOT_OCI_CACHE`, default `$TMPDIR/godepot-oci-cache`, at the commit written in the script), then every client it finds (`crane`, `skopeo`, `helm`, `oras`, `cosign`, `docker`, `podman`). It prints one line for each: `ok`, `skipped` with the reason, or `FAILED`; the exit code is 1 when one that ran failed.
 
 ```bash
-eval "$(tools/test/blobgate-stand.sh start)"
+eval "$(tools/test/blobgate-stand.py start)"
 tools/test/oci-run.sh
 ```
 
@@ -61,7 +61,7 @@ podman       skipped  not installed
 `tools/test/proxy-run.sh` runs the program against a real blobgate and rqlite (the stand) and prints one line for each of: a layer of `PROXY_BIG_MIB` MiB (default 5120) through a false registry that sends `PROXY_RATE` MiB a second (default 100); `PROXY_CLIENTS` clients (default 100) that ask a cold layer of `PROXY_COLD_MIB` MiB (default 512); `crane` through a proxy of **Docker Hub**, twice; a group; a raw proxy of `raw.githubusercontent.com`. `PROXY_SKIP_BIG=1` skips the first two. It uses names of repositories of its own for each run, because the stand keeps what an earlier run cached.
 
 ```bash
-eval "$(tools/test/blobgate-stand.sh start)"
+eval "$(tools/test/blobgate-stand.py start)"
 tools/test/proxy-run.sh
 ```
 
@@ -210,7 +210,7 @@ log       ok       neither password, nor the token, is in the log of the program
 | `GODEPOT_STAND_NODES` | `1`: the store of the stand has one node, not two (for the probes that write a lot). |
 | `GODEPOT_STAND_BLOBGATE_ENV` | More settings for the program of blobgate, separated by spaces (`BLOBGATE_THREADS=64`). |
 | `GODEPOT_STAND_PORT` | The first of the three ports of the stand: godepot's rqlite, then blobgate's rqlite, then blobgate (default 24801). The three must be below 32768, out of the kernel's own range of ports. |
-| `GODEPOT_STAND_SCRIPT` | The path of the stand script, for `tools/probe kill` (default `tools/test/blobgate-stand.sh`). |
+| `GODEPOT_STAND_SCRIPT` | The path of the stand script, for `tools/probe kill` (default `tools/test/blobgate-stand.py`). |
 
 ## What was run
 
