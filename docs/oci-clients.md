@@ -37,7 +37,7 @@ Pulled: localhost:18100/reg/charts/mychart:0.1.0
 Digest: sha256:a336270248a022518fe940aeb1c04e44f7331ce2568d79dc711d4ab81d43355f
 ```
 
-The chart is the image `charts/mychart` and its version is the tag. The `.tgz` that comes back is the one that went in (compared byte for byte in `tools/test/oci-run.sh`).
+The chart is the image `charts/mychart` and its version is the tag. The `.tgz` that comes back is the one that went in (compared byte for byte in `tools/test/oci-run.py`).
 
 ## oras: any file, and what is attached to it
 
@@ -126,4 +126,4 @@ docker tag alpine:3.20 HOST/reg/alpine:3.20
 docker push HOST/reg/alpine:3.20
 ```
 
-`tools/test/oci-run.sh` runs all of these that are installed, and says `skipped` for the others and why.
+`tools/test/oci-run.py` runs all of these that are installed, and says `skipped` for the others and why.

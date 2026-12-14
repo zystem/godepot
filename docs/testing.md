@@ -34,11 +34,11 @@ Instead of an image the stand can use the program: `BLOBGATE_BIN=/path/to/blobga
 
 ## The OCI door: the conformance suite and the clients
 
-With the stand running and its variables set, `tools/test/oci-run.sh` builds the program, starts it on port 18190 with a repository of the format `oci`, makes an admin account and a token of its own, and runs the **conformance suite** of the OCI distribution specification (fetched and built once into `GODEPOT_OCI_CACHE`, default `$TMPDIR/godepot-oci-cache`, at the commit written in the script), then every client it finds (`crane`, `skopeo`, `helm`, `oras`, `cosign`, `docker`, `podman`). It prints one line for each: `ok`, `skipped` with the reason, or `FAILED`; the exit code is 1 when one that ran failed.
+With the stand running and its variables set, `tools/test/oci-run.py` builds the program, starts it on port 18190 with a repository of the format `oci`, makes an admin account and a token of its own, and runs the **conformance suite** of the OCI distribution specification (fetched and built once into `GODEPOT_OCI_CACHE`, default `$TMPDIR/godepot-oci-cache`, at the commit written in the script), then every client it finds (`crane`, `skopeo`, `helm`, `oras`, `cosign`, `docker`, `podman`). It prints one line for each: `ok`, `skipped` with the reason, or `FAILED`; the exit code is 1 when one that ran failed.
 
 ```bash
 eval "$(tools/test/blobgate-stand.py start)"
-tools/test/oci-run.sh
+tools/test/oci-run.py
 ```
 
 ```
@@ -58,11 +58,11 @@ podman       skipped  not installed
 
 `go test -p 1 ./internal/proxytest` (with the stand's variables) runs the proxy and group repositories of `raw` and `oci` against **false upstreams**, servers of the test that count what they are asked: one that is slow and streams, one that dies in the middle of a body, one that answers `429` with `Retry-After` or `500`, one that gives other bytes under a digest, one that answers `401` for a name, one that asks for a bearer token from a service on another host. The clock of the test is moved to cross a pause or a time to live. Each guard was **taken out on purpose** to see that its test fails (claims, joined fetches, the refusal of private addresses, the held-back last byte, the growing pause, the immutable paths, the negative cache). 100 clients that ask one cold layer make one fetch.
 
-`tools/test/proxy-run.sh` runs the program against a real blobgate and rqlite (the stand) and prints one line for each of: a layer of `PROXY_BIG_MIB` MiB (default 5120) through a false registry that sends `PROXY_RATE` MiB a second (default 100); `PROXY_CLIENTS` clients (default 100) that ask a cold layer of `PROXY_COLD_MIB` MiB (default 512); `crane` through a proxy of **Docker Hub**, twice; a group; a raw proxy of `raw.githubusercontent.com`. `PROXY_SKIP_BIG=1` skips the first two. It uses names of repositories of its own for each run, because the stand keeps what an earlier run cached.
+`tools/test/proxy-run.py` runs the program against a real blobgate and rqlite (the stand) and prints one line for each of: a layer of `PROXY_BIG_MIB` MiB (default 5120) through a false registry that sends `PROXY_RATE` MiB a second (default 100); `PROXY_CLIENTS` clients (default 100) that ask a cold layer of `PROXY_COLD_MIB` MiB (default 512); `crane` through a proxy of **Docker Hub**, twice; a group; a raw proxy of `raw.githubusercontent.com`. `PROXY_SKIP_BIG=1` skips the first two. It uses names of repositories of its own for each run, because the stand keeps what an earlier run cached.
 
 ```bash
 eval "$(tools/test/blobgate-stand.py start)"
-tools/test/proxy-run.sh
+tools/test/proxy-run.py
 ```
 
 ```
@@ -77,7 +77,7 @@ That is the output of 2026-11-20 (the lines are cut where they end in `...`). Re
 
 ## The format go: the real go command
 
-`tools/test/go-run.sh` starts the program with a hosted, a proxy (of `proxy.golang.org`) and a group repository of the format `go`, and runs the real `go` command against them: a module zipped and published through the group, built by `go run` from it; `github.com/google/uuid` through the proxy with the real checksum database, and again with an empty module cache; a name under a claimed prefix. It needs the stand and the network.
+`tools/test/go-run.py` starts the program with a hosted, a proxy (of `proxy.golang.org`) and a group repository of the format `go`, and runs the real `go` command against them: a module zipped and published through the group, built by `go run` from it; `github.com/google/uuid` through the proxy with the real checksum database, and again with an empty module cache; a name under a claimed prefix. It needs the stand and the network.
 
 ```
 hosted   ok       a module zipped, published to the group (write_to), built by go run from the group: "hello from godepot"
@@ -89,7 +89,7 @@ group    ok       corp.example.com/internal is not found, and the public proxy w
 
 ## The format pypi: twine and pip
 
-`tools/test/pypi-run.sh` starts the program with a hosted, a proxy (of pypi.org) and a group repository of the format `pypi`. It installs `twine` into a temporary virtual environment, uploads a wheel through the group, installs it with `pip` from the group, downloads `six` through the proxy twice with no `pip` cache, and asks for a claimed name. It needs the stand and the network.
+`tools/test/pypi-run.py` starts the program with a hosted, a proxy (of pypi.org) and a group repository of the format `pypi`. It installs `twine` into a temporary virtual environment, uploads a wheel through the group, installs it with `pip` from the group, downloads `six` through the proxy twice with no `pip` cache, and asks for a claimed name. It needs the stand and the network.
 
 ```
 hosted   ok       twine uploaded a wheel to the group (write_to), pip installed it from the group: "hello from godepot"
@@ -101,7 +101,7 @@ group    ok       corp-internal is not found, and pypi.org was not asked (claime
 
 ## The format npm: npm itself
 
-`tools/test/npm-run.sh` starts the program with a hosted, a proxy (of registry.npmjs.org) and a group repository of the format `npm`, and runs the real `npm` against the group: it publishes a scoped package (and a second version with a tag), installs it, moves a tag, deprecates a version, tries to publish a version again with other bytes, unpublishes a version and then the package; it installs two public packages through the proxy twice (the second time with an empty npm cache) and asks for a claimed name and a claimed scope. It needs the stand, `npm` and `node`, and the network.
+`tools/test/npm-run.py` starts the program with a hosted, a proxy (of registry.npmjs.org) and a group repository of the format `npm`, and runs the real `npm` against the group: it publishes a scoped package (and a second version with a tag), installs it, moves a tag, deprecates a version, tries to publish a version again with other bytes, unpublishes a version and then the package; it installs two public packages through the proxy twice (the second time with an empty npm cache) and asks for a claimed name and a claimed scope. It needs the stand, `npm` and `node`, and the network.
 
 ```
 hosted    ok       npm publish sent @corp/demo 1.0.0 and 1.1.0 (tag next) to the group; npm install took latest (1.0.0) from it: "hello from godepot"
@@ -114,7 +114,7 @@ group     ok       corp-internal and @corp/ui are not found, and registry.npmjs.
 
 ## The format maven: mvn itself
 
-`tools/test/maven-run.sh` starts the program with a hosted, a proxy (of Maven Central) and a group repository of the format `maven`, and runs the real `mvn` with the group as the mirror of everything: it deploys a jar as a release and as a snapshot (twice), deploys the release again, resolves both from the group with an empty local repository; it resolves `commons-io` 2.11.0 (and the plugin that does it) through the proxy twice, the second time with an empty local repository, and asks for a claimed name. It needs the stand, `mvn` and a JDK, and the network; it takes about four minutes.
+`tools/test/maven-run.py` starts the program with a hosted, a proxy (of Maven Central) and a group repository of the format `maven`, and runs the real `mvn` with the group as the mirror of everything: it deploys a jar as a release and as a snapshot (twice), deploys the release again, resolves both from the group with an empty local repository; it resolves `commons-io` 2.11.0 (and the plugin that does it) through the proxy twice, the second time with an empty local repository, and asks for a claimed name. It needs the stand, `mvn` and a JDK, and the network; it takes about four minutes.
 
 ```
 hosted    ok       mvn deploy:deploy-file sent 1.0 and 2.0-SNAPSHOT (twice) to the group; 1.0 again was refused; mvn dependency:get took both back; the metadata names release 1.0 and snapshot build 2
@@ -126,7 +126,7 @@ group     ok       com.acme:internal is not found, and Maven Central was not ask
 
 ## Cleanup and the trash: the program on its own
 
-Every script gives its settings to the running program with `tools/test/apply.sh`, one call of the API for each thing (it needs `jq`). `tools/test/cleanup-run.sh` starts the program with a raw repository whose policy removes everything but `keep/**`, puts four files (one with the same bytes as a kept one), asks for the dry report, turns `enforce` on through the API, and lets the program run the policy by itself. It then looks at the trash, restores one file with the API, empties the rest and waits for the bytes to leave the store. It needs the stand; it takes about two minutes (the policy runs every 60 seconds).
+Every script is Python (no shell) and shares `tools/test/harness.py`: it builds the program, makes an account and a token, starts the program on a port of its own, and gives it its settings with the API, one call for each thing (`Run.apply`). `tools/test/cleanup-run.py` starts the program with a raw repository whose policy removes everything but `keep/**`, puts four files (one with the same bytes as a kept one), asks for the dry report, turns `enforce` on through the API, and lets the program run the policy by itself. It then looks at the trash, restores one file with the API, empties the rest and waits for the bytes to leave the store. It needs the stand; it takes about two minutes (the policy runs every 60 seconds).
 
 ```
 dry       ok       the dry report names 3 files of 600000 bytes and says 500000 would be freed (f1's bytes are also kept as keep/dup-of-f1.bin)
@@ -139,7 +139,7 @@ freed     ok       the trash emptied: 300000 bytes gone from the store (f3); f1 
 
 ## Cooldown and block lists: npm, pip and go
 
-`tools/test/policy-run.sh` starts the program with six proxy repositories (a cooldown and a block list for each of npm, pypi and go, in front of registry.npmjs.org, pypi.org and proxy.golang.org). It asks each registry when the two newest versions of `left-pad`, `six` and `github.com/google/uuid` were published, sets the cooldown **between the two ages** so that only the newest is young, and runs the real `npm`, `pip` and `go`: they must take the older version, and the newer one by name must be `403` with the time it will be served; with a block list naming the newest, the same. It needs the stand, `npm`, `python3` with venv, `go` and the network; it takes under a minute.
+`tools/test/policy-run.py` starts the program with six proxy repositories (a cooldown and a block list for each of npm, pypi and go, in front of registry.npmjs.org, pypi.org and proxy.golang.org). It asks each registry when the two newest versions of `left-pad`, `six` and `github.com/google/uuid` were published, sets the cooldown **between the two ages** so that only the newest is young, and runs the real `npm`, `pip` and `go`: they must take the older version, and the newer one by name must be `403` with the time it will be served; with a block list naming the newest, the same. It needs the stand, `npm`, `python3` with venv, `go` and the network; it takes under a minute.
 
 ```
 npm       ok       cooldown 77278h: npm install left-pad took 1.2.0 (the latest, 1.3.0, is held back); 1.3.0 by name is 403 "...will be served from..."; with the block list the same
@@ -151,7 +151,7 @@ go        ok       cooldown 25291h: go get github.com/google/uuid took v1.5.0, n
 
 ## Passwords: the program, and the real `npm login`
 
-`tools/test/login-run.sh` starts the program with a hosted npm repository and an account with a password set by `godepot set-password` (from the standard input). It checks the password in basic authentication and in `POST /api/v1/login`, runs the real `npm login` **typed at a terminal** (a pseudo-terminal) and publishes with the token it wrote, and locks the account with five wrong passwords. It needs the stand, `npm` and `python3`; it takes seconds.
+`tools/test/login-run.py` starts the program with a hosted npm repository and an account with a password set by `godepot set-password` (from the standard input). It checks the password in basic authentication and in `POST /api/v1/login`, runs the real `npm login` **typed at a terminal** (a pseudo-terminal) and publishes with the token it wrote, and locks the account with five wrong passwords. It needs the stand, `npm` and `python3`; it takes seconds.
 
 ```
 basic     ok       set-password from stdin; login gave a token; the password works in basic authentication for data (404 = allowed, no such package), a wrong one is 401, and the admin API is not opened by it (403)
@@ -160,11 +160,11 @@ lock      ok       five wrong passwords: 429 (Retry-After 59 s) for login and ba
 log       ok       the password is nowhere in the log of the program
 ```
 
-(The output of 2026-11-22, npm 9.2.0. Since 2026-11-26 the script uses ports 19090 and 19092: it had those of `policy-run.sh`.)
+(The output of 2026-11-22, npm 9.2.0. Since 2026-11-26 the script uses ports 19090 and 19092: it had those of `policy-run.py`.)
 
 ## CI jobs: the exchange of a signed token
 
-`tools/test/oidc-run.sh` starts the program with a robot, a trust, and an issuer that is not our code: `openssl` makes the key and signs the job tokens, the web server of `python3` publishes the discovery document and the keys. Its last line reads the keys of GitHub's real issuer (skipped without a network). It needs the stand, `openssl`, `python3`, `curl` and `jq`; ports 19190 to 19192.
+`tools/test/oidc-run.py` starts the program with a robot, a trust, and an issuer that is not our code: `openssl` makes the key and signs the job tokens, the web server of `python3` publishes the discovery document and the keys. Its last line reads the keys of GitHub's real issuer (skipped without a network). It needs the stand and `openssl`; ports 19190 to 19192.
 
 ```
 exchange  ok       a token signed by openssl gave a godepot token for 900 s; it published releases/app-1.0 (201), not other/x (403), and opens no admin call (403)
@@ -184,7 +184,7 @@ publish releases/readme: 201 (read back, same bytes); publish other/readme: 403;
 
 ## A directory: LDAP and Active Directory
 
-The tests use a false directory of their own (`internal/testutil/directory.go`). `tools/test/ldap-run.sh` runs the program against a **real directory of yours**, given by the variables its head lists; it changes nothing there. With `L_BIND_PW_BY_FILE=1` the program gets the password of the service account in a file (run on 2026-11-28 against AD and AD LDS: all lines `ok`). With `L_CA_BY_API=1` the certificate is not named in the settings but given through the API (one more line, `trust`). A person it logs in must not be the name of a local account in the stand's database (a local account wins): start a fresh stand after `go test`. It needs the stand, `curl` and `python3`; ports 19290 and 19292.
+The tests use a false directory of their own (`internal/testutil/directory.go`). `tools/test/ldap-run.py` runs the program against a **real directory of yours**, given by the variables its head lists; it changes nothing there. With `L_BIND_PW_BY_FILE=1` the program gets the password of the service account in a file (run on 2026-11-28 against AD and AD LDS: all lines `ok`). With `L_CA_BY_API=1` the certificate is not named in the settings but given through the API (one more line, `trust`). A person it logs in must not be the name of a local account in the stand's database (a local account wins): start a fresh stand after `go test`. It needs the stand and `openssl`; ports 19290 and 19292. **The script was rewritten in Python on 2026-12-14 and has not been run against a directory since** (the run of 2026-11-28 above was of the shell version); only its refusal with variables missing was tried.
 
 ```
 login     ok       alice logged in at the directory: the grant of <group> lets them write (201), that of <other group> does not apply (403), the admin API is closed (403)
@@ -205,7 +205,7 @@ log       ok       neither password, nor the token, is in the log of the program
 | `GODEPOT_TEST_HSMGATE_BIN` | The program of a release of hsmgate (`hsmgate-linux-amd64`). With it `TestHsmgateModesWithTheRealService` runs godepot against `hsmgate dev` (a software token, TLS 1.3, a client certificate): the tenant secret sealed, the passwords moved to hsmgate and back, hsmgate stopped and started. Without it that test **skips and says so**; the same run against a stand-in of the service (`TestHsmgateModes`) needs nothing. CI fetches the release with `tools/test/fetch-hsmgate.py VERSION DIR` (it checks the keyless signature with `cosign`) and sets this. |
 | `GODEPOT_RACE_N` | Rounds of the race tests (default 150). |
 | `GODEPOT_BIG_MIB` | Runs `TestBigObject`: a stream of this many MiB through the layer. Skipped without it. |
-| `GODEPOT_OCI_CACHE` | Where `tools/test/oci-run.sh` keeps the conformance suite it fetched and built (default `$TMPDIR/godepot-oci-cache`). |
+| `GODEPOT_OCI_CACHE` | Where `tools/test/oci-run.py` keeps the conformance suite it fetched and built (default `$TMPDIR/godepot-oci-cache`). |
 | `GODEPOT_STAND_DIR` | Where the stand keeps its directories (default `$TMPDIR/godepot-bg-stand`). |
 | `GODEPOT_STAND_NODES` | `1`: the store of the stand has one node, not two (for the probes that write a lot). |
 | `GODEPOT_STAND_BLOBGATE_ENV` | More settings for the program of blobgate, separated by spaces (`BLOBGATE_THREADS=64`). |

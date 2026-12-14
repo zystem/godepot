@@ -1,6 +1,6 @@
 # Proxy and group repositories
 
-Reference. What a `proxy` repository and a `group` repository do, for the formats `raw` and `oci`: each rule, its default, what is remembered and for how long, what the client sees, what the audit log and the metrics say. The words of the settings file are in [settings.md](settings.md); how to set one up is in [proxy-howto.md](proxy-howto.md). Why the rules are these (the traps of other products, the requirements P1 to P9 and R1 to R3) is in [spec.md](spec.md) and [plan.md](plan.md). Tested by `internal/proxytest` (false upstreams) and by `tools/test/proxy-run.sh` (the program against a real blobgate, a real rqlite, Docker Hub and a web server): [testing.md](testing.md) says what was run.
+Reference. What a `proxy` repository and a `group` repository do, for the formats `raw` and `oci`: each rule, its default, what is remembered and for how long, what the client sees, what the audit log and the metrics say. The words of the settings file are in [settings.md](settings.md); how to set one up is in [proxy-howto.md](proxy-howto.md). Why the rules are these (the traps of other products, the requirements P1 to P9 and R1 to R3) is in [spec.md](spec.md) and [plan.md](plan.md). Tested by `internal/proxytest` (false upstreams) and by `tools/test/proxy-run.py` (the program against a real blobgate, a real rqlite, Docker Hub and a web server): [testing.md](testing.md) says what was run.
 
 ## A proxy
 
@@ -72,6 +72,6 @@ How a member "has" a name: a hosted repository when it holds it; a proxy when it
 | What | How | Date |
 |---|---|---|
 | each rule above: fetch once, joined fetches (100 clients, 1 fetch), streaming before the end, an upstream that dies in the body, `429` and `500` pauses growing to the cap, a "not found" remembered and cleared, stale served, changed bytes kept out, other bytes under a digest, a private address, credentials not sent to another host, the token service, groups, claims, `write_to`, a member that is down | `internal/proxytest`, false upstreams of the test; each is broken on purpose (the guard taken out) to see its test fail | 2026-11-20 |
-| the program, a real rqlite and blobgate 0.6.1: a big layer, 100 clients, Docker Hub, a group, a raw proxy | `tools/test/proxy-run.sh` | see [testing.md](testing.md) |
+| the program, a real rqlite and blobgate 0.6.1: a big layer, 100 clients, Docker Hub, a group, a raw proxy | `tools/test/proxy-run.py` | see [testing.md](testing.md) |
 
 **Not run:** two replicas at once (the joining is per replica, by design); an upstream that is a real Artifactory or Nexus; a proxy of a registry that needs `token_hosts` with credentials (Docker Hub with a paid account); `docker` and `podman` pulling through a proxy (they were not run against godepot at all: [oci-clients.md](oci-clients.md)).
