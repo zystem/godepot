@@ -1,6 +1,6 @@
 # The format go
 
-Reference. The module proxy protocol of the `go` command (`GOPROXY`), for hosted, proxy and group repositories of the format `go`: every request, how a version is published, what is checked, what is cached for how long. How a proxy and a group behave in general (time to live, stale answers, pauses, claims) is in [proxy.md](proxy.md); this page says only what is particular to Go. The settings are in [settings.md](settings.md). Tested by `internal/proxytest` (a false module proxy) and `internal/gomod`, and run with the real `go` command by `tools/test/go-run.sh` ([testing.md](testing.md)).
+Reference. The module proxy protocol of the `go` command (`GOPROXY`), for hosted, proxy and group repositories of the format `go`: every request, how a version is published, what is checked, what is cached for how long. How a proxy and a group behave in general (time to live, stale answers, pauses, claims) is in [proxy.md](proxy.md); this page says only what is particular to Go. The settings are in [settings.md](settings.md). Tested by `internal/proxytest` (a false module proxy) and `internal/gomod`, and run with the real `go` command by `tools/test/go-run.py` ([testing.md](testing.md)).
 
 A `go` repository is a `raw` repository whose paths are the paths of the protocol: the address of a file is `/repository/<repository>/<module>/@v/<version>.zip`. A module is the **name** that groups and claims work with.
 
@@ -64,6 +64,6 @@ A group answers for a module from **the first member that has it** (R2): a hoste
 |---|---|---|
 | publish, the same bytes, other bytes, list order (`v1.10.0` after `v1.2.0`), latest, unpublish, the refusals above (a name outside the module, `..`, a `go.mod` of another module, a v2 without `/v2`, a zip that is not a zip) | `internal/proxytest` (`go_test.go`), each check broken on purpose to see its test fail | 2026-11-20 |
 | a proxy: a version fetched once, `list` after its time, stale when the upstream is down, a missing module remembered; a group: our module not asked of the public proxy, claims, `write_to` | the same, with a false module proxy | 2026-11-20 |
-| the real `go` command: a module zipped, published through the group and built by `go run`; `github.com/google/uuid` through a proxy of `proxy.golang.org` with the real checksum database, again with an empty module cache (no request upstream); a claimed name not found and not asked | `tools/test/go-run.sh`, Go 1.26.11 | 2026-11-20 |
+| the real `go` command: a module zipped, published through the group and built by `go run`; `github.com/google/uuid` through a proxy of `proxy.golang.org` with the real checksum database, again with an empty module cache (no request upstream); a claimed name not found and not asked | `tools/test/go-run.py`, Go 1.26.11 | 2026-11-20 |
 
 **Not run:** the `go` command with credentials over TLS; `GOFLAGS=-mod=vendor` and private modules with `GOPRIVATE`; a module larger than a few KiB; `go get` of a branch name or pseudo-version through a hosted repository (a hosted repository has only the versions that were published).

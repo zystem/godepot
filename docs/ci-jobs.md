@@ -95,8 +95,8 @@ The answer says little on purpose. The audit log (`GET /api/v1/audit?action=oidc
 
 ## Checked
 
-- 2026-11-26: the two commands of the token exchange above; the settings were then a file. 2026-11-29: the setting calls of step 2, as written by `tools/test/oidc-run.sh` in the same words.
-- 2026-11-26, `tools/test/oidc-run.sh` ([testing.md](testing.md)): the exchange against an issuer whose tokens `openssl` signed, and the keys of GitHub's real issuer read (a token signed by us with a key id of GitHub's is refused for its signature).
+- 2026-11-26: the two commands of the token exchange above; the settings were then a file. 2026-11-29: the setting calls of step 2, as written by `tools/test/oidc-run.py` in the same words.
+- 2026-11-26, `tools/test/oidc-run.py` ([testing.md](testing.md)): the exchange against an issuer whose tokens `openssl` signed, and the keys of GitHub's real issuer read (a token signed by us with a key id of GitHub's is refused for its signature).
 - 2026-11-26, tests with a false issuer (`internal/oidc`, `internal/server/oidc_test.go`), RS256 and ES256.
 - 2026-11-26, **a job of GitHub Actions** (a hosted runner, godepot inside it, a temporary workflow that was removed after): its real token, with `repository` and `ref` as the claims, gave a token for 900 s that published and read back a file under `releases/**` (201), was refused outside it (403); a token the job asked for another audience was refused (401).
 - **Not run:** GitLab, Kubernetes, Woodpecker. The GitHub snippet above as written: the run asked for the token and exchanged it with the same two requests, with its own names and addresses.
