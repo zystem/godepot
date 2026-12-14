@@ -34,3 +34,5 @@ A tag is not moved: a release that is wrong is replaced by the next version.
 2026-12-12: the workflow, for `v0.9.1` (tag on `4757a32`, published 2026-12-12T10:05:51Z), passed (`ci` and `publish`); what it published was checked as [verifying-releases.md](verifying-releases.md) says (every check passed; both archives made again from the tag are byte for byte the same as the published ones).
 
 2026-12-14: the workflow, for `v0.10.0` (tag on `fd2f655`, published 2026-12-14T00:52:36Z), passed (`ci` and `publish`), the first with the chart. What it published was checked as far as [verifying-releases.md](verifying-releases.md) records: the signatures of the image, the chart and the chart file, the attestation of the chart, an anonymous pull of the chart. The step of the chart (`helm login`, `helm push`, the digest from its output, `cosign sign`) worked as it stands.
+
+The same day the archives of 0.10.0 were checked too: the checksums, the signatures, the attestations, the image pulled with no login, and both archives made again from the tag, byte for byte the same as the published ones ([verifying-releases.md](verifying-releases.md)).
