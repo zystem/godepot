@@ -4,6 +4,12 @@ All notable changes. The form is that of [Keep a Changelog](https://keepachangel
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-14
+
+A fix in the chart (the Pods ignore the service links of Kubernetes), and the test stand and the scripts of the real clients in Python. The program is the same as 0.11.0 but for its tests.
+
+**To upgrade from 0.11.0:** nothing is stored differently (the schema stays at 10); replace the image (and the chart: its Pods have one setting more, `enableServiceLinks: false`, so they restart). Nothing to set.
+
 ### Changed
 * **The Pods of the chart have `enableServiceLinks: false`.** Kubernetes puts the Service `godepot` into the environment of the Pods of the namespace as `GODEPOT_PORT=tcp://…`, which is the name of godepot's own setting of the port: a Pod of your own that runs `godepot` there stopped with "the settings are not right" (seen in a cluster on 2026-12-14). The Pods of the chart set the port themselves, so they were not hit; a test (`TestThePodsOfTheChartIgnoreServiceLinks`) keeps the line in the template.
 
