@@ -89,10 +89,10 @@ helm -n godepot upgrade --install godepot charts/godepot \
   --set blobgate.url=http://blobgate:18090 --set blobgate.tenant=godepot --set blobgate.store=main
 ```
 
-The published chart (from 0.10.0 on; it was installed from `ghcr.io` with this command, `--dry-run=server` first, on 2026-12-14, see the end of the page). `--dry-run=server` first shows what would be made; the image tag of the chart is its own version:
+The published chart (from 0.10.0 on; 0.10.0 was installed from `ghcr.io` with this command, `--dry-run=server` first, on 2026-12-14, see the end of the page). `--dry-run=server` first shows what would be made; the image tag of the chart is its own version:
 
 ```bash
-helm -n godepot upgrade --install godepot oci://ghcr.io/zystem/charts/godepot --version 0.10.0 \
+helm -n godepot upgrade --install godepot oci://ghcr.io/zystem/charts/godepot --version 0.11.0 \
   --set existingSecret=godepot --set rqliteUrl=http://rqlite:4001 \
   --set blobgate.url=http://blobgate:18090 --set blobgate.tenant=godepot --set blobgate.store=main --dry-run=server
 ```
