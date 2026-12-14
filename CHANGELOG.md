@@ -4,6 +4,12 @@ All notable changes. The form is that of [Keep a Changelog](https://keepachangel
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-14
+
+Secrets can be sealed by hsmgate, with no key file.
+
+**To upgrade from 0.10.0:** nothing is stored differently (the schema stays at 10); replace the image (and the chart, which has new optional values). Nothing changes until you set `GODEPOT_SEAL_MODE`. **After you move the passwords to hsmgate** (`godepot reseal -to hsmgate-rows`) a replica of 0.10.0 or older cannot read them and stops: to go back to such a version, move them back first (`godepot reseal -to local`) ([docs/hsmgate.md](docs/hsmgate.md)). Take a copy of the database first ([docs/backup.md](docs/backup.md)).
+
 ### Added
 * **Secrets sealed by hsmgate** ([docs/hsmgate.md](docs/hsmgate.md)). `GODEPOT_SEAL_MODE=hsmgate-rows` (with `GODEPOT_HSMGATE_URL`, `_KEY`, `_CERT`, `_KEYFILE`, `_CA`) seals each password of an upstream and of the directory in hsmgate, so godepot has **no key file**; the mode and the name of the key are kept in the database and a replica set to another one stops and says how to move. `godepot reseal -to hsmgate-rows|local [-dry-run]` moves every password in one transaction (each is opened again before it is written). hsmgate is asked only when the ciphertext of a row is not the one opened last; with hsmgate down what is open goes on, and what has to be opened is answered `503` with the code `seal_unavailable` (not asked again for 3 seconds; a start waits up to two minutes). `GODEPOT_BLOBGATE_SECRET_SEALED` and `godepot seal-blobgate-secret` keep the secret of the tenant sealed too. The default stays the mode `local` with the key file. Uses `github.com/zystem/hsmgate/client` v0.1.1. The chart takes `sealMode`, `hsmgate.*` and `hsmgate.secretSealed`. Run against hsmgate 0.12.4 and 0.13.0 as `hsmgate dev` runs it (`TestHsmgateModesWithTheRealService`, also in CI: `tools/test/fetch-hsmgate.py`); not run on a card or in a cluster.
 
