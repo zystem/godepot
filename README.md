@@ -34,12 +34,13 @@ Do not use it when one format on one disk is enough (a plain registry, or a stat
 godepot runs as two replicas with no disk. It needs **its own cluster of rqlite** (three nodes, `-fk`) and a **blobgate** with a store that can link (`dedup: "tenant"`); [docs/install-kubernetes.md](docs/install-kubernetes.md) makes both, step by step, with what each command prints. With them there, and a Secret `godepot` that holds the tenant's secret and the seal key (`kubectl create secret generic godepot --from-file=blobgateSecret=… --from-file=sealKey=…`):
 
 ```bash
-helm -n godepot upgrade --install godepot charts/godepot \
-  --set image.tag=0.9.1 --set existingSecret=godepot --set rqliteUrl=http://rqlite:4001 \
-  --set blobgate.url=http://blobgate:18090 --set blobgate.tenant=godepot
+helm -n godepot upgrade --install godepot oci://ghcr.io/zystem/charts/godepot --version 0.10.0 \
+  --set existingSecret=godepot --set rqliteUrl=http://rqlite:4001 \
+  --set blobgate.url=http://blobgate:18090 --set blobgate.tenant=godepot \
+  --dry-run=server
 ```
 
-That is the chart from a clone of this repository, **run on 2026-12-13** (both replicas ready, an account, a repository, a file written and read; the page says what was not run). **The chart is not published yet:** the release after 0.9.1 will push it to `oci://ghcr.io/zystem/charts/godepot`, signed like the image, and then `helm upgrade --install godepot oci://ghcr.io/zystem/charts/godepot --version <version> …` takes the place of `charts/godepot` (use `--dry-run=server` first, to see what would be made). The way to try it on a laptop with Docker only is the next section: it is for development, not for a cluster.
+Run it once with `--dry-run=server` to see what would be made, then again without it. The chart is signed like the image and has the same provenance: [docs/verifying-releases.md](docs/verifying-releases.md#the-chart). The chart's image tag is its own version (`0.10.0`), so no `image.tag` is needed. **Run:** the chart of the directory in a real cluster on 2026-12-13 (both replicas ready, an account, a repository, a file written and read); the chart of `ghcr.io` was pulled, its signature and attestation checked, and rendered with `helm template` on 2026-12-14. **Not run:** an install of the chart from `ghcr.io` in a cluster (the page says what else was not run). The way to try it on a laptop with Docker only is the next section: it is for development, not for a cluster.
 
 ## Try it (a few minutes, Docker only)
 
