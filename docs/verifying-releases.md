@@ -102,7 +102,7 @@ The tags are annotated and **not signed**.
 
 ## The build is repeatable
 
-The same source with the same Go version gives the same bytes, and CI checks it on every change (`reproducible` in `ci.yml`). `tools/release/package.sh X.Y.Z DIR`, run in a clean checkout of the tag with the Go version of `go.mod`, makes the archives of the release again: compare their SHA-256 with `checksums.txt`.
+The same source with the same Go version gives the same bytes, and CI checks it on every change (`reproducible` in `ci.yml`). The script of the tag, `tools/release/package.py X.Y.Z DIR` (`package.sh` in the tags up to `v0.11.1`; use the one that the tag has), run in a clean checkout of the tag with the Go version of `go.mod`, makes the archives of the release again: compare their SHA-256 with `checksums.txt`. The program inside is the same in both scripts; the archives of `package.py` differ in bytes from those of `package.sh` (Python's gzip is not GNU gzip), so the archives of a tag are made again only with the script that the tag has. `tools/release/check.py` (run by `reproducible` in `ci.yml`) makes the archives twice and compares them byte for byte.
 
 **0.7.1, arm64, does not compare.** The program in that archive is stamped as built from a changed tree (`go version -m` shows `v0.7.1+dirty`, `vcs.modified=true`): the workflow wrote the amd64 archive into the checkout before it built arm64. The source was that of the tag; the stamp makes the bytes differ. The amd64 archive compares. Fixed in 0.8.0: both archives of 0.8.0 compare, and `go version -m` shows, for each program:
 

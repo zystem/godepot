@@ -29,7 +29,7 @@ It prints nothing and leaves the program `godepot` in the directory. How to run 
 ## When the tests run
 
 - **By you, before a pull request**: `gofmt -l .`, `go vet ./...` and the tests ([docs/testing.md](docs/testing.md)).
-- **Automatically**, on every pull request and push to `main` (`.github/workflows/ci.yml`): `gofmt`, `go vet`, the tests with the race detector against a real rqlite and blobgate, the coverage floor, `govulncheck`, `staticcheck`, `gosec`, a repeatable build and the image build; on pull requests also dependency review and the sign-off check. A release runs `ci.yml` again before it publishes.
+- **Automatically**, on every pull request and push to `main` (`.github/workflows/ci.yml`): `gofmt`, `go vet`, the tests with the race detector against a real rqlite and blobgate, the coverage floor, `govulncheck`, `staticcheck`, `gosec`, a repeatable build (and the release scripts, `tools/release/check.py`) and the image build; on pull requests also dependency review and the sign-off check. A release runs `ci.yml` again before it publishes.
 - The scripts that run the real clients (`tools/test/*-run.py`) are run by hand, not by CI.
 
 ## Conduct and governance
