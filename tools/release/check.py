@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""The checks of the release scripts: check.py [--junit FILE]. Writes the result as JUnit XML when asked; the exit code is the verdict.
+
+  notes.py:   the section of a version is cut at the next heading, the links to docs/ and README.md become links into the tag, a missing section fails.
+  package.py: the same commit gives the same archives (two runs, byte for byte), the archives hold LICENSE and godepot with owner 0 and the time of the commit, and checksums.txt is right.
+"""
+import hashlib
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import traceback
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import notes  # noqa: E402
+
+CHANGELOG = "# Changes\n\n## [Unreleased]\n\nnothing\n\n## [1.2.3] - 2026-01-01\n\nSee [the page](docs/x.md#a) and [the readme](README.md#b) and [out](https://example.org/docs/y).\n\n- one\n\n## [1.2.2]\n\nold\n"
+
+
+def test_notes_section() -> None:
+    got = notes.section(CHANGELOG, "1.2.3")
+    assert got.startswith("\nSee [the page]"), got
+    assert got.endswith("- one"), got
+    assert "old" not in got and "nothing" not in got
+
+
+def test_notes_links() -> None:
+    got = notes.absolute(notes.section(CHANGELOG, "1.2.3"), "https://github.com/o/r/blob/v1.2.3")
+    assert "](https://github.com/o/r/blob/v1.2.3/docs/x.md#a)" in got, got
+    assert "](https://github.com/o/r/blob/v1.2.3/README.md#b)" in got, got
+    assert "](https://example.org/docs/y)" in got, got
+
+
+def test_notes_missing() -> None:
+    assert notes.section(CHANGELOG, "9.9.9").strip() == ""
+    p = subprocess.run([sys.executable, "-I", str(HERE / "notes.py"), "9.9.9"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    assert p.returncode == 1 and b"no section" in p.stderr, (p.returncode, p.stderr)
+
+
+def test_notes_rejects_what_is_not_a_version() -> None:
+    p = subprocess.run([sys.executable, "-I", str(HERE / "notes.py"), "--x"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    assert p.returncode == 2, p.returncode
+
+
+def test_package_is_repeatable() -> None:
+    at = int(subprocess.run(["git", "log", "-1", "--format=%ct"], cwd=HERE, check=True, stdout=subprocess.PIPE).stdout.decode())
+    with tempfile.TemporaryDirectory() as tmp:
+        outs = [Path(tmp) / "a", Path(tmp) / "b"]
+        for o in outs:
+            subprocess.run([sys.executable, "-I", str(HERE / "package.py"), "0.0.0-check", str(o)], check=True)
+        names = sorted(p.name for p in outs[0].iterdir())
+        assert names == ["checksums.txt", "godepot_0.0.0-check_linux_amd64.tar.gz", "godepot_0.0.0-check_linux_arm64.tar.gz"], names
+        for n in names:
+            assert (outs[0] / n).read_bytes() == (outs[1] / n).read_bytes(), f"{n} differs between two runs"
+        for line in (outs[0] / "checksums.txt").read_text().splitlines():
+            digest, name = line.split("  ")
+            assert hashlib.sha256((outs[0] / name).read_bytes()).hexdigest() == digest, name
+        with tarfile.open(outs[0] / "godepot_0.0.0-check_linux_amd64.tar.gz") as tar:
+            members = tar.getmembers()
+            assert [m.name for m in members] == ["LICENSE", "godepot"], [m.name for m in members]
+            for m in members:
+                assert (m.uid, m.gid, m.mtime) == (0, 0, at), (m.name, m.uid, m.gid, m.mtime)
+            assert [m.mode for m in members] == [0o644, 0o755]
+
+
+def main(argv: list[str]) -> int:
+    junit = argv[2] if len(argv) == 3 and argv[1] == "--junit" else None
+    if len(argv) not in (1, 3) or (len(argv) == 3 and not junit):
+        print("usage: check.py [--junit FILE]", file=sys.stderr)
+        return 2
+    tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
+    suite = ET.Element("testsuite", name="tools/release", tests=str(len(tests)))
+    failures = 0
+    for name, fn in tests:
+        case = ET.SubElement(suite, "testcase", classname="release", name=name)
+        started = time.time()
+        try:
+            fn()
+            print(f"ok    {name}")
+        except Exception:
+            failures += 1
+            text = traceback.format_exc()
+            ET.SubElement(case, "failure", message=text.strip().splitlines()[-1]).text = text
+            print(f"FAIL  {name}\n{text}", file=sys.stderr)
+        case.set("time", f"{time.time() - started:.3f}")
+    suite.set("failures", str(failures))
+    if junit:
+        ET.ElementTree(suite).write(junit, encoding="utf-8", xml_declaration=True)
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
