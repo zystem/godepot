@@ -55,52 +55,54 @@ func parse(path string) target {
 	last := segs[len(segs)-1]
 	for _, a := range sumAlgos {
 		if base, ok := strings.CutSuffix(last, "."+a); ok && base != "" {
-			in := parse(strings.TrimSuffix(path, "."+a))
-			if in.kind == kSum || in.kind == kOther {
-				return target{kind: kOther}
-			}
-			return target{kind: kSum, algo: a, inner: &in, name: in.name, group: in.group, artifact: in.artifact, version: in.version, file: last}
+			return parseSum(path, a, last)
 		}
 	}
-	n := len(segs)
 	if last == "maven-metadata.xml" {
-		dir := segs[:n-1]
-		if len(dir) >= 3 && strings.HasSuffix(dir[len(dir)-1], "-SNAPSHOT") {
-			art := dir[len(dir)-2]
-			name := strings.Join(dir[:len(dir)-1], "/")
-			return target{kind: kSnapMeta, name: name, group: strings.Join(dir[:len(dir)-2], "."), artifact: art, version: dir[len(dir)-1], file: last}
-		}
-		if len(dir) >= 2 {
-			return target{kind: kMeta, name: strings.Join(dir, "/"), group: strings.Join(dir[:len(dir)-1], "."), artifact: dir[len(dir)-1], file: last}
-		}
+		return parseMetadata(segs)
+	}
+	return parseVersionFile(segs)
+}
+
+// parseSum reads the checksum of a file: the address of the file, and the algorithm as its suffix.
+func parseSum(path, algo, last string) target {
+	in := parse(strings.TrimSuffix(path, "."+algo))
+	if in.kind == kSum || in.kind == kOther {
 		return target{kind: kOther}
 	}
+	return target{kind: kSum, algo: algo, inner: &in, name: in.name, group: in.group, artifact: in.artifact, version: in.version, file: last}
+}
+
+// parseMetadata reads "<group>/<artifact>/maven-metadata.xml" and "<group>/<artifact>/<version>-SNAPSHOT/maven-metadata.xml".
+func parseMetadata(segs []string) target {
+	dir := segs[:len(segs)-1]
+	last := segs[len(segs)-1]
+	if len(dir) >= 3 && strings.HasSuffix(dir[len(dir)-1], "-SNAPSHOT") {
+		art := dir[len(dir)-2]
+		name := strings.Join(dir[:len(dir)-1], "/")
+		return target{kind: kSnapMeta, name: name, group: strings.Join(dir[:len(dir)-2], "."), artifact: art, version: dir[len(dir)-1], file: last}
+	}
+	if len(dir) >= 2 {
+		return target{kind: kMeta, name: strings.Join(dir, "/"), group: strings.Join(dir[:len(dir)-1], "."), artifact: dir[len(dir)-1], file: last}
+	}
+	return target{kind: kOther}
+}
+
+// parseVersionFile reads "<group>/<artifact>/<version>/<artifact>-<version>[-<classifier>].<ext>" (for a snapshot the version of the file has a timestamp and a build number).
+func parseVersionFile(segs []string) target {
+	n := len(segs)
 	if n < 4 {
 		return target{kind: kOther}
 	}
+	last := segs[n-1]
 	t := target{kind: kFile, file: last, version: segs[n-2], artifact: segs[n-3], name: strings.Join(segs[:n-2], "/"), group: strings.Join(segs[:n-3], ".")}
 	prefix := t.artifact + "-"
 	if !strings.HasPrefix(last, prefix) {
 		return target{kind: kOther}
 	}
-	rest := last[len(prefix):]
-	if t.snapshot() {
-		// Unique snapshots only: <artifact>-<base>-<yyyyMMdd.HHmmss>-<n>[-classifier].ext
-		base := strings.TrimSuffix(t.version, "-SNAPSHOT")
-		m := regexp.MustCompile(`^` + regexp.QuoteMeta(base) + `-` + tsRE + `(.*)$`).FindStringSubmatch(rest)
-		if m == nil {
-			return target{kind: kOther}
-		}
-		t.stamp, t.build, rest = m[1], m[2], m[3]
-		if _, err := time.Parse("20060102.150405", t.stamp); err != nil {
-			return target{kind: kOther}
-		}
-	} else {
-		r, ok := strings.CutPrefix(rest, t.version)
-		if !ok {
-			return target{kind: kOther}
-		}
-		rest = r
+	rest, ok := t.afterVersion(last[len(prefix):])
+	if !ok {
+		return target{kind: kOther}
 	}
 	switch {
 	case strings.HasPrefix(rest, "."):
@@ -118,6 +120,24 @@ func parse(path string) target {
 		return target{kind: kOther}
 	}
 	return t
+}
+
+// afterVersion takes the version off the front of the rest of a file name and returns what follows. For a snapshot it also sets the timestamp and the build number.
+// Unique snapshots only: <artifact>-<base>-<yyyyMMdd.HHmmss>-<n>[-classifier].ext
+func (t *target) afterVersion(rest string) (string, bool) {
+	if !t.snapshot() {
+		return strings.CutPrefix(rest, t.version)
+	}
+	base := strings.TrimSuffix(t.version, "-SNAPSHOT")
+	m := regexp.MustCompile(`^` + regexp.QuoteMeta(base) + `-` + tsRE + `(.*)$`).FindStringSubmatch(rest)
+	if m == nil {
+		return "", false
+	}
+	t.stamp, t.build = m[1], m[2]
+	if _, err := time.Parse("20060102.150405", t.stamp); err != nil {
+		return "", false
+	}
+	return m[3], true
 }
 
 // nameOf is the name that claims and groups work with for a path.

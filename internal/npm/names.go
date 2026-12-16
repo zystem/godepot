@@ -113,55 +113,68 @@ func split(parts []string) (string, []string, bool) {
 func parse(path string) (target, bool) {
 	parts := strings.Split(path, "/")
 	if parts[0] == "-" {
-		switch {
-		case len(parts) == 2 && parts[1] == "ping":
-			return target{kind: kPing}, true
-		case len(parts) == 2 && parts[1] == "whoami":
-			return target{kind: kWhoami}, true
-		case len(parts) >= 2 && parts[1] == "user":
-			return target{kind: kUser}, true
-		case len(parts) >= 3 && parts[1] == "index" && strings.HasSuffix(path, ".json"):
-			pkg, rest, ok := split(parts[2:])
-			pkg = strings.TrimSuffix(pkg, ".json")
-			if !ok || len(rest) != 0 || !validName(pkg, false) {
-				// a scope is "@s/n.json": the suffix is on the last part
-				return target{}, false
-			}
-			return target{kind: kCached, pkg: pkg}, true
-		case len(parts) >= 4 && parts[1] == "package":
-			pkg, rest, ok := split(parts[2:])
-			if !ok || !validName(pkg, false) || len(rest) == 0 || rest[0] != "dist-tags" || len(rest) > 2 {
-				return target{}, false
-			}
-			t := target{kind: kTags, pkg: pkg}
-			if len(rest) == 2 {
-				if !validTag(rest[1]) {
-					return target{}, false
-				}
-				t.file = rest[1]
-			}
-			return t, true
-		default:
-			return target{kind: kOther}, true
-		}
+		return parseDash(path, parts)
 	}
 	pkg, rest, ok := split(parts)
 	if !ok || !validName(pkg, false) {
 		return target{}, false
 	}
+	return parseUnder(pkg, rest)
+}
+
+// parseDash reads the addresses that begin with "-": the ping, the whoami, the user, the cached index and the dist-tags; any other is kOther.
+func parseDash(path string, parts []string) (target, bool) {
+	switch {
+	case len(parts) == 2 && parts[1] == "ping":
+		return target{kind: kPing}, true
+	case len(parts) == 2 && parts[1] == "whoami":
+		return target{kind: kWhoami}, true
+	case len(parts) >= 2 && parts[1] == "user":
+		return target{kind: kUser}, true
+	case len(parts) >= 3 && parts[1] == "index" && strings.HasSuffix(path, ".json"):
+		return parseIndex(parts[2:])
+	case len(parts) >= 4 && parts[1] == "package":
+		return parseTags(parts[2:])
+	}
+	return target{kind: kOther}, true
+}
+
+// parseIndex reads "-/index/<package>.json".
+func parseIndex(parts []string) (target, bool) {
+	pkg, rest, ok := split(parts)
+	pkg = strings.TrimSuffix(pkg, ".json")
+	if !ok || len(rest) != 0 || !validName(pkg, false) {
+		// a scope is "@s/n.json": the suffix is on the last part
+		return target{}, false
+	}
+	return target{kind: kCached, pkg: pkg}, true
+}
+
+// parseTags reads "-/package/<package>/dist-tags" and "-/package/<package>/dist-tags/<tag>".
+func parseTags(parts []string) (target, bool) {
+	pkg, rest, ok := split(parts)
+	if !ok || !validName(pkg, false) || len(rest) == 0 || rest[0] != "dist-tags" || len(rest) > 2 {
+		return target{}, false
+	}
+	t := target{kind: kTags, pkg: pkg}
+	if len(rest) == 2 {
+		if !validTag(rest[1]) {
+			return target{}, false
+		}
+		t.file = rest[1]
+	}
+	return t, true
+}
+
+// parseUnder reads what follows the name of a package: nothing (the packument), "-rev/<rev>", "-/<file>" and "-/<file>/-rev/<rev>".
+func parseUnder(pkg string, rest []string) (target, bool) {
 	switch {
 	case len(rest) == 0:
 		return target{kind: kPackument, pkg: pkg}, true
 	case len(rest) == 2 && rest[0] == "-rev" && rest[1] != "":
 		return target{kind: kRev, pkg: pkg, rev: rest[1]}, true
 	case len(rest) == 2 && rest[0] == "-" && rest[1] != "" && len(rest[1]) <= maxFile:
-		if v, ok := strings.CutSuffix(rest[1], ".json"); ok && validVersion(v) {
-			return target{kind: kManifest, pkg: pkg, file: rest[1]}, true
-		}
-		if _, ok := version(pkg, rest[1]); !ok {
-			return target{}, false
-		}
-		return target{kind: kTarball, pkg: pkg, file: rest[1]}, true
+		return parseFile(pkg, rest[1])
 	case len(rest) == 4 && rest[0] == "-" && rest[2] == "-rev" && rest[3] != "":
 		if _, ok := version(pkg, rest[1]); !ok {
 			return target{}, false
@@ -169,6 +182,17 @@ func parse(path string) (target, bool) {
 		return target{kind: kTarRev, pkg: pkg, file: rest[1], rev: rest[3]}, true
 	}
 	return target{}, false
+}
+
+// parseFile reads the file of a package: the manifest of a version ("<version>.json") or a tarball.
+func parseFile(pkg, file string) (target, bool) {
+	if v, ok := strings.CutSuffix(file, ".json"); ok && validVersion(v) {
+		return target{kind: kManifest, pkg: pkg, file: file}, true
+	}
+	if _, ok := version(pkg, file); !ok {
+		return target{}, false
+	}
+	return target{kind: kTarball, pkg: pkg, file: file}, true
 }
 
 // version reads the version out of the file name of a tarball of the package.

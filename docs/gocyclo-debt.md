@@ -1,6 +1,6 @@
 # Functions over the limit of gocyclo
 
-Reference. The linter `gocyclo` of [golangci-lint](https://golangci-lint.run/) is on with the limit **15** (`.golangci.yml`). When it was switched on (2026-12-17, golangci-lint v2.16.0) **109 functions were over the limit: 69 in the program and 40 in tests.** They are the baseline: the file sets `new-from-rev` to the commit before the change, so a function on this list is checked again as soon as its lines change, and every new function is checked at once. The baseline is not a way to raise the limit: each refactoring takes functions off this list, and when it is empty the setting `new-from-rev` is removed. The list is taken from the run of that day, with the fixes of the other linters in; it is not generated again.
+Reference. The linter `gocyclo` of [golangci-lint](https://golangci-lint.run/) is on with the limit **15** (`.golangci.yml`). When it was switched on (2026-12-17, golangci-lint v2.16.0) **109 functions were over the limit: 69 in the program and 40 in tests.** They are the baseline: the file sets `new-from-rev` to the commit before the change, so a function on this list is checked again as soon as its lines change, and every new function is checked at once. The baseline is not a way to raise the limit: each refactoring takes functions off this list, and when it is empty the setting `new-from-rev` is removed. **Refactored so far (2026-12-17): 7 functions, taken off the list, 102 are left:** the `parse` of npm, pypi and maven, and `Check`, `checkProxy`, `checkTrust` and `checkLDAP` of the settings. Each was compared with the old code on millions of inputs by a differential fuzz run (the old and the new function side by side, the same answer, a changed message is found), and the tests of the package pass. The list is taken from the run of that day, with the fixes of the other linters in; it is not generated again.
 
 ## In the program
 
@@ -8,25 +8,18 @@ Reference. The linter `gocyclo` of [golangci-lint](https://golangci-lint.run/) i
 |---|---|---|
 | 68 | `run` | `cmd/godepot/main.go` |
 | 52 | `(*Server).api` | `internal/server/api.go` |
-| 52 | `(*Settings).Check` | `internal/settings/settings.go` |
 | 45 | `(*NPM).add` | `internal/npm/publish.go` |
 | 44 | `(*PyPI).upload` | `internal/pypi/upload.go` |
-| 42 | `(*Settings).checkProxy` | `internal/settings/settings.go` |
-| 41 | `parse` | `internal/npm/names.go` |
 | 37 | `(*Raw).fetch` | `internal/raw/proxy.go` |
 | 34 | `(*OCI).putManifest` | `internal/oci/manifests.go` |
 | 33 | `(*NPM).change` | `internal/npm/publish.go` |
 | 31 | `(*Maven).generate` | `internal/maven/metadata.go` |
 | 31 | `(*Server).configure` | `internal/server/config.go` |
-| 29 | `(*Settings).checkTrust` | `internal/settings/settings.go` |
 | 28 | `inspect` | `internal/npm/publish.go` |
-| 27 | `(*Settings).checkLDAP` | `internal/settings/settings.go` |
 | 26 | `loadConfig` | `cmd/godepot/config.go` |
 | 26 | `(*PyPI).proxyIndex` | `internal/pypi/proxy.go` |
-| 25 | `parse` | `internal/pypi/names.go` |
 | 25 | `main` | `tools/proxybig/main.go` |
 | 24 | `(*app).resealTo` | `cmd/godepot/hsmgate.go` |
-| 23 | `parse` | `internal/maven/names.go` |
 | 23 | `(*Raw).has` | `internal/raw/proxy.go` |
 | 23 | `(*Raw).proxyGet` | `internal/raw/proxy.go` |
 | 23 | `(*Directory).serve` | `internal/testutil/directory.go` |
