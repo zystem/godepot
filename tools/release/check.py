@@ -17,6 +17,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import notes  # noqa: E402
+import importlib.util  # noqa: E402
+import io  # noqa: E402
+import urllib.error  # noqa: E402
 import bundle  # noqa: E402
 import verify  # noqa: E402
 
@@ -116,6 +119,58 @@ def test_bundle_is_copied_as_an_asset_and_checked() -> None:
                 rc = 1
             assert rc == 1, repr(bad)
         assert bundle.main(["bundle.py", "x", str(src), str(dist)]) == 2
+
+
+def _fetch_hsmgate():
+    spec = importlib.util.spec_from_file_location("fetch_hsmgate", HERE.parent / "test" / "fetch-hsmgate.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class _Body(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        pass
+
+
+def test_fetch_hsmgate_tries_a_failed_download_again() -> None:
+    fetch = _fetch_hsmgate()
+    with tempfile.TemporaryDirectory() as tmp:
+        dest, calls = Path(tmp) / "f", []
+
+        def flaky(url, timeout):
+            calls.append(1)
+            if len(calls) < 3:
+                raise TimeoutError("read timed out")
+            return _Body(b"data")
+
+        fetch.download("u", dest, flaky, lambda _: None)
+        assert dest.read_bytes() == b"data" and len(calls) == 3
+        calls.clear()
+
+        def gone(url, timeout):
+            calls.append(1)
+            raise urllib.error.HTTPError(url, 404, "not found", {}, None)
+
+        try:
+            fetch.download("u", dest, gone, lambda _: None)
+            raise AssertionError("a 404 was taken")
+        except urllib.error.HTTPError:
+            assert len(calls) == 1, "a 404 is not tried again"
+        calls.clear()
+
+        def dead(url, timeout):
+            calls.append(1)
+            raise TimeoutError("t")
+
+        try:
+            fetch.download("u", dest, dead, lambda _: None)
+            raise AssertionError("a dead network was taken")
+        except TimeoutError:
+            assert len(calls) == fetch.TRIES
 
 
 def main(argv: list[str]) -> int:
