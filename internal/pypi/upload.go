@@ -174,7 +174,7 @@ func (p *PyPI) upload(w http.ResponseWriter, r *http.Request, q format.Request) 
 			return
 		}
 		qq := &quiet{h: http.Header{}, code: 200}
-		p.Raw.Commit(qq, ctx, q, path+".metadata", in, "text/plain; charset=utf-8", "{}")
+		p.Commit(qq, ctx, q, path+".metadata", in, "text/plain; charset=utf-8", "{}")
 		if qq.code >= 500 {
 			abandon()
 			p.unavailable(w)
@@ -193,7 +193,7 @@ func (p *PyPI) upload(w http.ResponseWriter, r *http.Request, q format.Request) 
 		}
 	}
 	pj += "}"
-	p.Raw.Commit(w, ctx, q, path, up.u, "application/octet-stream", pj)
+	p.Commit(w, ctx, q, path, up.u, "application/octet-stream", pj)
 }
 
 // sameVersion compares the version of a form or a METADATA with that of a file name: a file name has "_" where a version may have "-", and case does not matter.
@@ -233,7 +233,7 @@ func wheelMetadata(r *http.Request, p *PyPI, digest string, size int64) ([]byte,
 	if err != nil {
 		return nil, errors.New("the METADATA cannot be read")
 	}
-	defer rc.Close()
+	defer func() { _ = rc.Close() }() // read side: a failed close loses nothing
 	b, err := io.ReadAll(io.LimitReader(rc, maxMetadata+1))
 	if err != nil || len(b) > maxMetadata {
 		return nil, errors.New("the METADATA cannot be read")

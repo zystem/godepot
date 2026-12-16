@@ -152,7 +152,7 @@ func (p *PyPI) group(w http.ResponseWriter, r *http.Request, q format.Request, t
 			return
 		}
 		ctx := r.Context()
-		m, err := format.Resolve(ctx, p.DB, q.Set, q.Repo, normalize(t.project), func(l *settings.Repo) (bool, error) { return p.Raw.Has(ctx, l, "simple/"+normalize(t.project)+"/") })
+		m, err := format.Resolve(ctx, p.DB, q.Set, q.Repo, normalize(t.project), func(l *settings.Repo) (bool, error) { return p.Has(ctx, l, "simple/"+normalize(t.project)+"/") })
 		if err != nil {
 			p.upstreamFailed(w, err)
 			return

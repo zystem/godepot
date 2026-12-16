@@ -136,7 +136,7 @@ func (c Config) connect(ctx context.Context) (*ldap.Conn, error) {
 		return nil, unavailable("%v", err)
 	}
 	secure := strings.HasPrefix(c.URL, "ldaps://")
-	if !secure && !(c.StartTLS && strings.HasPrefix(c.URL, "ldap://")) {
+	if !secure && (!c.StartTLS || !strings.HasPrefix(c.URL, "ldap://")) {
 		return nil, unavailable("the address is not ldaps, and not ldap with start_tls: nothing is sent in the clear")
 	}
 	d := &net.Dialer{Timeout: dialTimeout}
@@ -219,7 +219,7 @@ func (c Config) Lookup(ctx context.Context, user string) (*Person, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }() // read side: a failed close loses nothing
 	return c.person(conn, user)
 }
 
@@ -244,7 +244,7 @@ func (c Config) Authenticate(ctx context.Context, user, password string) (*Perso
 	if err != nil {
 		return nil, err
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }() // read side: a failed close loses nothing
 	// the groups are read as the service account, before the connection is bound as the person
 	p, err := c.person(conn, user)
 	if err != nil {

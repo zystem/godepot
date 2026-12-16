@@ -106,7 +106,7 @@ func TestUsersFileThroughTheProgram(t *testing.T) {
 	go func() { done <- a.serve(sctx) }()
 	defer func() {
 		stop()
-		<-done
+		ended(t, done)
 	}()
 	call := func(method, path, auth, body string) (int, string) {
 		t.Helper()
@@ -121,7 +121,7 @@ func TestUsersFileThroughTheProgram(t *testing.T) {
 			}
 			resp, err := http.DefaultClient.Do(req)
 			if err == nil {
-				defer resp.Body.Close()
+				defer func() { _ = resp.Body.Close() }() // read side: a failed close loses nothing
 				b, _ := io.ReadAll(resp.Body)
 				return resp.StatusCode, string(b)
 			}

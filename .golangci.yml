@@ -1,0 +1,28 @@
+# golangci-lint v2. An explicit list: nothing is on or off by default. gosec and the full staticcheck run in their own steps of ci.yml (job `analysis`).
+# A finding is mended in the code. No linter is dropped and no limit raised to get green; a `//nolint` needs its reason next to it.
+version: "2"
+run:
+  timeout: 10m
+linters:
+  default: none
+  enable:
+    - govet
+    - staticcheck
+    - ineffassign
+    - errcheck
+    - gocyclo
+    - misspell
+    - unused
+  settings:
+    # misspell has no locale set: the docs and comments are British English (licence, colour), which is not a fault
+    gocyclo:
+      min-complexity: 15
+issues:
+  # The baseline of gocyclo: 109 functions (69 in code, 40 in tests) were over 15 when this file was made (2026-12-17). They are listed in docs/status.md, and are checked as soon as
+  # their lines change; every other linter was clean. The baseline is made smaller with each refactoring, and removed when no function is left on the list. It is not a way to raise the limit.
+  new-from-rev: fb0ccf0ea335d2ab8b3f8727069ced71ebe32084
+  max-issues-per-linter: 0   # show every finding: the default hides all but 50 of a linter
+  max-same-issues: 0
+formatters:
+  enable:
+    - gofmt

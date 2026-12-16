@@ -197,7 +197,7 @@ func TestServe(t *testing.T) {
 			resp, err := http.Get(url)
 			if err == nil {
 				b, _ := io.ReadAll(resp.Body)
-				resp.Body.Close()
+				_ = resp.Body.Close()
 				return resp.StatusCode, string(b)
 			}
 			time.Sleep(100 * time.Millisecond)
@@ -242,7 +242,7 @@ func TestServeStopsWhenAPortIsTaken(t *testing.T) {
 	if err != nil {
 		t.Skip("the port is in use here")
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }() // read side: a failed close loses nothing
 	cfg, _ := loadConfig(os.Getenv)
 	cfg.Port = 18160
 	a := newApp(cfg, os.Stdout, os.Stderr)
@@ -271,7 +271,7 @@ func TestReconcileSaysWhenDataIsLost(t *testing.T) {
 	if _, err := a.db.Exec(ctx, meta.S(`INSERT INTO blobs (digest, size, key, state, unref_since) VALUES (?, 5, ?, 'live', 1)`, digest, "blobs/sha256/ab/"+digest+"/0000000000000000")); err != nil {
 		t.Fatal(err)
 	}
-	defer a.db.Exec(ctx, meta.S(`DELETE FROM blobs WHERE digest = ?`, digest))
+	defer func() { _, _ = a.db.Exec(ctx, meta.S(`DELETE FROM blobs WHERE digest = ?`, digest)) }() // cleanup of a test: a failure only leaves a row
 	for _, cmd := range []string{"reconcile", "verify"} {
 		code, out, _ := runCmd(cmd)
 		if code != exitMissing || !strings.Contains(out, "MISSING: 1 live blobs") || !strings.Contains(out, digest) {
@@ -316,7 +316,7 @@ func TestServeWaitsWhenTheSealKeyIsNotRight(t *testing.T) {
 			resp, err := http.Get("http://127.0.0.1:18170" + path)
 			if err == nil {
 				b, _ := io.ReadAll(resp.Body)
-				resp.Body.Close()
+				_ = resp.Body.Close()
 				if resp.StatusCode == code && strings.Contains(string(b), body) {
 					return
 				}

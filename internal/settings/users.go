@@ -105,7 +105,7 @@ func (u *Users) check() error {
 			// the hash itself is never named in a message
 			cost, err := bcrypt.Cost([]byte(h))
 			switch {
-			case err != nil || len(h) != 60 || !(strings.HasPrefix(h, "$2a$") || strings.HasPrefix(h, "$2b$") || strings.HasPrefix(h, "$2y$")):
+			case err != nil || len(h) != 60 || (!strings.HasPrefix(h, "$2a$") && !strings.HasPrefix(h, "$2b$") && !strings.HasPrefix(h, "$2y$")):
 				add("%s: password_hash is not a hash that is taken: `godepot hash-password` prints one (a bcrypt hash is taken too)", who)
 			case cost < MinBcryptCost || cost > MaxBcryptCost:
 				add("%s: password_hash has the bcrypt cost %d: it is %d to %d", who, cost, MinBcryptCost, MaxBcryptCost)

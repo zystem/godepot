@@ -242,7 +242,7 @@ func TestSweepOfAnUploadThatIsStillComing(t *testing.T) {
 		t.Fatalf("sweep: %+v %v", c, err)
 	}
 	_, _ = pw.Write([]byte("the second half"))
-	pw.Close()
+	_ = pw.Close()
 	if err := <-result; !errors.Is(err, blob.ErrExpired) {
 		t.Fatalf("got %v", err)
 	}
@@ -514,7 +514,7 @@ func TestBigObject(t *testing.T) {
 	}
 	h := sha256.New()
 	n, err := io.Copy(h, rc)
-	rc.Close()
+	_ = rc.Close()
 	if err != nil || n != info.Size || hex.EncodeToString(h.Sum(nil)) != up.Digest {
 		t.Fatalf("read back: %d bytes, %v", n, err)
 	}
@@ -525,7 +525,7 @@ func TestBigObject(t *testing.T) {
 		t.Fatal(err)
 	}
 	part, _ := io.ReadAll(rc)
-	rc.Close()
+	_ = rc.Close()
 	if string(part) != string(chunk[(mid+3)%int64(len(chunk)):][:16]) {
 		t.Fatalf("range: %q", part)
 	}

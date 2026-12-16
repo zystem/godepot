@@ -322,7 +322,7 @@ func client(is Issuer) *http.Client {
 }
 
 func getJSON(ctx context.Context, h *http.Client, is Issuer, address string, into any) error {
-	if !strings.HasPrefix(address, "https://") && !(is.AllowPrivate && strings.HasPrefix(address, "http://")) {
+	if !strings.HasPrefix(address, "https://") && (!is.AllowPrivate || !strings.HasPrefix(address, "http://")) {
 		return fmt.Errorf("%.200q is not an https address", address)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
@@ -334,7 +334,7 @@ func getJSON(ctx context.Context, h *http.Client, is Issuer, address string, int
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }() // read side: a failed close loses nothing
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("%s answered %d", address, resp.StatusCode)
 	}

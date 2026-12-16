@@ -56,7 +56,7 @@ func TestBackupAndRestoreOfTheDatabase(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s %s: %v", method, path, err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }() // read side: a failed close loses nothing
 		b, _ := io.ReadAll(resp.Body)
 		return resp.StatusCode, b
 	}
@@ -75,7 +75,7 @@ func TestBackupAndRestoreOfTheDatabase(t *testing.T) {
 		for i := 0; ; i++ {
 			resp, err := http.Get("http://127.0.0.1:18190/readyz")
 			if err == nil {
-				resp.Body.Close()
+				_ = resp.Body.Close()
 				if resp.StatusCode == 200 {
 					break
 				}
@@ -86,7 +86,7 @@ func TestBackupAndRestoreOfTheDatabase(t *testing.T) {
 			}
 			time.Sleep(100 * time.Millisecond)
 		}
-		return func() { stop(); <-done }
+		return func() { stop(); ended(t, done) }
 	}
 	// reconcile runs the command's own code (a dry run) with a grace time of one second, and returns its code and what it printed
 	reconcile := func() (int, string) {
@@ -155,7 +155,7 @@ func TestBackupAndRestoreOfTheDatabase(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }() // read side: a failed close loses nothing
 		b, _ := io.ReadAll(resp.Body)
 		if resp.StatusCode != 200 || !bytes.HasPrefix(b, []byte("SQLite format 3\x00")) {
 			t.Fatalf("GET /db/backup: %d, %d bytes, begins %q", resp.StatusCode, len(b), b[:min(len(b), 16)])
@@ -168,7 +168,7 @@ func TestBackupAndRestoreOfTheDatabase(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }() // read side: a failed close loses nothing
 		b, _ := io.ReadAll(resp.Body)
 		if resp.StatusCode != 200 {
 			t.Fatalf("POST /db/load: %d %s", resp.StatusCode, b)

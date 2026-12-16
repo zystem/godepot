@@ -126,7 +126,7 @@ func (b BlobReaderAt) ReadAt(p []byte, off int64) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	defer rc.Close()
+	defer func() { _ = rc.Close() }() // read side: a failed close loses nothing
 	n, err := io.ReadFull(rc, p)
 	if err == io.ErrUnexpectedEOF {
 		return n, io.EOF

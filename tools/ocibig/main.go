@@ -234,7 +234,7 @@ func slowClients() {
 			if err != nil {
 				return
 			}
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }() // read side: a failed close loses nothing
 			if resp.StatusCode == 503 {
 				busy.Add(1)
 				return

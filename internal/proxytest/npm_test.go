@@ -214,7 +214,7 @@ func TestNPMPublishRefusals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != 401 {
 		t.Fatalf("anonymous publish: %d", resp.StatusCode)
 	}
@@ -375,7 +375,7 @@ func TestNPMProxyChecksHashes(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer "+r.admin)
 	if resp, err := http.DefaultClient.Do(req); err == nil {
 		b, rerr := io.ReadAll(resp.Body)
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if rerr == nil && resp.StatusCode == 200 && bytes.Equal(b, good) {
 			t.Fatal("bytes that do not have the hash were let through whole")
 		}
@@ -464,7 +464,7 @@ func TestNPMLogin(t *testing.T) {
 			t.Fatal(err)
 		}
 		b, _ := io.ReadAll(resp.Body)
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		return reply{code: resp.StatusCode, hd: resp.Header, body: b}
 	}
 	a := login("dev", `{"name": "dev", "password": "dev has a password"}`)
@@ -483,7 +483,7 @@ func TestNPMLogin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	// The account has no grant in these settings (grants is empty), so the publish is refused: the token is not more than its account.
 	if resp.StatusCode != 403 {
 		t.Fatalf("a token of an account with no grant: %d", resp.StatusCode)

@@ -184,7 +184,7 @@ func (p *NPM) group(w http.ResponseWriter, r *http.Request, q format.Request, t 
 	}
 	ctx := r.Context()
 	probe := "-/index/" + t.pkg + ".json"
-	m, err := format.Resolve(ctx, p.DB, q.Set, q.Repo, strings.ToLower(t.pkg), func(l *settings.Repo) (bool, error) { return p.Raw.Has(ctx, l, probe) })
+	m, err := format.Resolve(ctx, p.DB, q.Set, q.Repo, strings.ToLower(t.pkg), func(l *settings.Repo) (bool, error) { return p.Has(ctx, l, probe) })
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			return
@@ -285,7 +285,7 @@ func rev(vs []*ver) string {
 	sort.Slice(vs, func(i, j int) bool { return vs[i].v < vs[j].v })
 	h := sha256.New()
 	for _, e := range vs {
-		fmt.Fprintf(h, "%s %s %s %v\n", e.v, e.digest, e.deprecated, e.tags)
+		_, _ = fmt.Fprintf(h, "%s %s %s %v\n", e.v, e.digest, e.deprecated, e.tags) // a client or a terminal that has gone has nobody to tell
 	}
 	return fmt.Sprintf("%d-%s", len(vs), hex.EncodeToString(h.Sum(nil))[:32])
 }

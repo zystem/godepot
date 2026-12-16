@@ -26,7 +26,7 @@ func fake(t *testing.T, fails int32, status int) (*blobgate.Store, *atomic.Int32
 			_, _ = io.WriteString(w, `{"error":"database_unavailable","detail":"rqlite: connection reset by peer"}`)
 			return
 		}
-		io.Copy(io.Discard, r.Body)
+		_, _ = io.Copy(io.Discard, r.Body)
 		switch {
 		case r.Method == http.MethodPut || r.Method == http.MethodDelete:
 			_, _ = io.WriteString(w, `{"size":3}`)

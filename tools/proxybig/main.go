@@ -179,7 +179,7 @@ func main() {
 		if err != nil || resp.StatusCode != 200 {
 			return 0, 0, false
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }() // read side: a failed close loses nothing
 		sum := sha256.New()
 		buf := make([]byte, 1<<20)
 		n, err := resp.Body.Read(buf)

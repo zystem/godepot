@@ -233,7 +233,7 @@ func (r *rig) read(digest string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rc.Close()
+	defer func() { _ = rc.Close() }() // read side: a failed close loses nothing
 	return io.ReadAll(rc)
 }
 

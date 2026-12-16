@@ -34,7 +34,7 @@ func (p *twice) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return nil, nil, err
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }() // read side: a failed close loses nothing
 		data, err := io.ReadAll(resp.Body)
 		return resp, data, err
 	}

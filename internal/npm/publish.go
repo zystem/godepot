@@ -59,7 +59,7 @@ func inspect(data []byte) (inspected, error) {
 	if err != nil {
 		return in, errors.New("the tarball is not a gzip")
 	}
-	defer zr.Close()
+	defer func() { _ = zr.Close() }() // read side: a failed close loses nothing
 	tr := tar.NewReader(io.LimitReader(zr, maxUnpacked+1))
 	top := ""
 	var total int64
@@ -303,7 +303,7 @@ func (p *NPM) add(w http.ResponseWriter, r *http.Request, q format.Request, pkg 
 		return
 	}
 	rec := &quiet{h: http.Header{}, code: 200}
-	p.Raw.Commit(rec, ctx, q, tpath, up, "application/octet-stream", "{}")
+	p.Commit(rec, ctx, q, tpath, up, "application/octet-stream", "{}")
 	if rec.code >= 300 && rec.code != http.StatusConflict {
 		if rec.code == http.StatusRequestEntityTooLarge || rec.code == http.StatusInsufficientStorage {
 			fail(w, rec.code, "over the quota of the repository")
@@ -323,7 +323,7 @@ func (p *NPM) add(w http.ResponseWriter, r *http.Request, q format.Request, pkg 
 	}
 	props, _ := json.Marshal(map[string]string{"tag." + tag: "1"})
 	rec = &quiet{h: http.Header{}, code: 200}
-	p.Raw.Commit(rec, ctx, q, mpath, mup, mimeJSON, string(props))
+	p.Commit(rec, ctx, q, mpath, mup, mimeJSON, string(props))
 	if rec.code >= 300 {
 		p.unavailable(w)
 		return

@@ -9,6 +9,8 @@ All notable changes. The form is that of [Keep a Changelog](https://keepachangel
 
 * **Browse in the web pages** (the next part of O8): `GET /api/v1/browse` lists the repositories a token may read, and `GET /api/v1/browse/<repository>` lists the files of a repository of the format `raw`, `go`, `pypi`, `npm` or `maven` (`?prefix=`, `?after=`, `?limit=`), only what the token may read, with paging. The pages have a Browse page that any account may open; the admin pages still need an admin token. Nothing is stored differently. The format `oci` and groups are not listed yet ([docs/api.md](docs/api.md), [docs/web.md](docs/web.md)).
 
+* **golangci-lint** in CI (job `analysis`), with the linters `govet`, `staticcheck`, `ineffassign`, `errcheck`, `gocyclo` (limit 15), `misspell`, `unused` and `gofmt`, in place of the Go Report Card that was shut down. About 140 findings were mended (unchecked errors of `Close` and of writes to a terminal, a few simplifications). 109 functions are over the limit of `gocyclo`; they are the baseline and are listed in [docs/gocyclo-debt.md](docs/gocyclo-debt.md).
+
 ### Fixed
 * **npm took `.` and `..` for the names of packages** (and `@.` and `@..` for scopes). They are refused now (found by the fuzz target).
 

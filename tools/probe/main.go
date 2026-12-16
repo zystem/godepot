@@ -341,7 +341,7 @@ func probeSlow(ctx context.Context, r *rig, readers, mib, kbps int, dur time.Dur
 			if err != nil {
 				return
 			}
-			defer rc.Close()
+			defer func() { _ = rc.Close() }() // read side: a failed close loses nothing
 			buf := make([]byte, 32<<10)
 			per := time.Duration(float64(time.Second) * float64(len(buf)) / float64(kbps<<10))
 			for first := true; ; first = false {

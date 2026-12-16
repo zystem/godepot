@@ -144,12 +144,12 @@ func TestTrapT32NoSecretInAnyLog(t *testing.T) {
 	if err != nil || resp.StatusCode != 401 {
 		t.Fatalf("%v %v", resp, err)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	req, _ = http.NewRequest("GET", "http://robot:"+good+"@"+strings.TrimPrefix(r.ts.URL, "http://")+"/repository/files/x", nil)
 	if resp, err = http.DefaultClient.Do(req); err != nil || resp.StatusCode != 403 {
 		t.Fatalf("%v %v", resp, err)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	r.want(201, "POST", "/api/v1/tokens", r.admin, `{"account":"robot","scope":[{"repositories":["*"],"actions":["read"]}],"life_seconds":60}`)
 
 	logs := r.log.String()

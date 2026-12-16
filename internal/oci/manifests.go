@@ -145,7 +145,7 @@ func (h *OCI) getManifest(w http.ResponseWriter, r *http.Request, q format.Reque
 		h.unavailable(w, err)
 		return
 	}
-	defer rc.Close()
+	defer func() { _ = rc.Close() }() // read side: a failed close loses nothing
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.Copy(w, rc)
 }

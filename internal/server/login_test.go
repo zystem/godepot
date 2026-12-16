@@ -22,7 +22,7 @@ func (r *rig) basic(method, path, user, pass string, body string) (int, http.Hea
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }() // read side: a failed close loses nothing
 	var b strings.Builder
 	buf := make([]byte, 4096)
 	for {

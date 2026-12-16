@@ -500,7 +500,7 @@ func (c *Client) challenge(ctx context.Context, resp *http.Response) (string, bo
 	if err != nil {
 		return "", false, nil
 	}
-	defer tr.Body.Close()
+	defer func() { _ = tr.Body.Close() }() // read side: a failed close loses nothing
 	if tr.StatusCode == http.StatusUnauthorized || tr.StatusCode == http.StatusForbidden {
 		if c.trusts(realm.Hostname()) && c.hasCredentials() {
 			return "", false, ErrCredentials // the token service refused the credentials: they are wrong for every name

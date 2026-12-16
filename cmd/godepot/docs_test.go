@@ -107,7 +107,7 @@ func TestEveryWordOfTheSettingsFileIsInItsPage(t *testing.T) {
 			if f.Type.Kind() == reflect.Slice && f.Type.Elem().Kind() == reflect.Struct {
 				walk(f.Type.Elem())
 			}
-			if f.Type.Kind() == reflect.Ptr && f.Type.Elem().Kind() == reflect.Struct {
+			if f.Type.Kind() == reflect.Pointer && f.Type.Elem().Kind() == reflect.Struct {
 				walk(f.Type.Elem())
 			}
 		}

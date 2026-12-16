@@ -27,6 +27,7 @@ Each page is of one kind: **tutorial** (one path that works), **how-to** (one ta
 | [access.md](access.md) | explanation | accounts, tokens, grants |
 | [blob-layer.md](blob-layer.md) | explanation | how bytes are kept, and what a crash leaves |
 | [testing.md](testing.md) | how-to | run the tests and the real clients |
+| [gocyclo-debt.md](gocyclo-debt.md) | reference | the functions over the limit of `gocyclo` that the linter does not check yet |
 | [release.md](release.md) | how-to | cut a release |
 | [verifying-releases.md](verifying-releases.md) | how-to | check what a release published |
 | [status.md](status.md) | record | what is built, what was run, what is not |

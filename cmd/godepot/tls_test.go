@@ -78,14 +78,14 @@ func TestCertificateIsReadAgain(t *testing.T) {
 	s := &http.Server{Handler: http.HandlerFunc(healthz), ReadHeaderTimeout: time.Second}
 	done := make(chan error, 1)
 	go func() { done <- serveOn(s, ln, c) }()
-	defer func() { _ = s.Close(); <-done }()
+	defer func() { _ = s.Close(); ended(t, done) }()
 	url := "https://" + ln.Addr().String()
 	get := func(roots *x509.CertPool) (string, error) {
 		resp, err := client(roots, 0).Get(url)
 		if err != nil {
 			return "", err
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }() // read side: a failed close loses nothing
 		b, err := io.ReadAll(resp.Body)
 		return resp.Proto + " " + string(b), err
 	}
@@ -99,7 +99,7 @@ func TestCertificateIsReadAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("plain HTTP to the HTTPS port: %s", resp.Status)
 	}
@@ -172,7 +172,7 @@ func TestServeTLS(t *testing.T) {
 		for range 100 {
 			resp, err := c.Get(url)
 			if err == nil {
-				resp.Body.Close()
+				_ = resp.Body.Close()
 				if resp.StatusCode == 200 {
 					return
 				}
@@ -193,5 +193,13 @@ func TestServeTLS(t *testing.T) {
 		}
 	case <-time.After(20 * time.Second):
 		t.Fatal("serve did not end")
+	}
+}
+
+// ended waits until the server of a test has returned, and says what it returned: serve stops with an error that is not a fault of the test only if its context was cancelled, so it is logged, not failed.
+func ended(t testing.TB, done <-chan error) {
+	t.Helper()
+	if err := <-done; err != nil {
+		t.Logf("the server ended with: %v", err)
 	}
 }
