@@ -69,3 +69,18 @@ func TestNames(t *testing.T) {
 		t.Error("tarball")
 	}
 }
+
+// Found by FuzzParse: the pattern for old names lets a name begin with a dot, so "." and ".." were names of packages.
+func TestDotNamesAreNotPackages(t *testing.T) {
+	for _, n := range []string{".", "..", "@s/.", "@s/..", "@./x", "@../x"} {
+		if validName(n, false) || validName(n, true) {
+			t.Errorf("%q is taken for a name", n)
+		}
+		if _, ok := parse(n); ok {
+			t.Errorf("the address %q is taken", n)
+		}
+	}
+	if !validName(".x", false) || !validName("x..y", false) {
+		t.Error("a name with dots in it is refused")
+	}
+}
