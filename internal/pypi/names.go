@@ -82,25 +82,37 @@ func parse(path string) (target, bool) {
 	switch {
 	case path == "simple" || path == "simple/":
 		return target{kind: kRoot}, true
-	case parts[0] == "simple" && (len(parts) == 2 || (len(parts) == 3 && parts[2] == "")) && validName(parts[1]):
+	case parts[0] == "simple" && isTwoParts(parts) && validName(parts[1]):
 		return target{kind: kIndex, project: parts[1]}, true
 	case parts[0] == "legacy" && (len(parts) == 1 || (len(parts) == 2 && parts[1] == "")):
 		return target{kind: kLegacy}, true
-	case (parts[0] == "files" || parts[0] == "yank") && len(parts) == 3 && validName(parts[1]) && parts[1] == normalize(parts[1]):
-		fn := strings.TrimSuffix(parts[2], ".metadata")
-		if _, ok := parseFilename(fn); !ok {
-			return target{}, false
-		}
-		if parts[0] == "yank" && fn != parts[2] {
-			return target{}, false
-		}
-		k := kFile
-		if parts[0] == "yank" {
-			k = kYank
-		}
-		return target{kind: k, project: parts[1], filename: parts[2]}, true
+	case parts[0] == "files" || parts[0] == "yank":
+		return parseFileAddress(parts)
 	case parts[0] == "index" && len(parts) == 2 && strings.HasSuffix(parts[1], ".json") && validName(strings.TrimSuffix(parts[1], ".json")):
 		return target{kind: kCached, project: strings.TrimSuffix(parts[1], ".json")}, true
 	}
 	return target{}, false
+}
+
+// isTwoParts: "<word>/<name>" or "<word>/<name>/" (a closing slash is allowed).
+func isTwoParts(parts []string) bool {
+	return len(parts) == 2 || (len(parts) == 3 && parts[2] == "")
+}
+
+// parseFileAddress reads "files/<project>/<file>" (or "<file>.metadata") and "yank/<project>/<file>"; the project is already normal.
+func parseFileAddress(parts []string) (target, bool) {
+	if len(parts) != 3 || !validName(parts[1]) || parts[1] != normalize(parts[1]) {
+		return target{}, false
+	}
+	fn := strings.TrimSuffix(parts[2], ".metadata")
+	if _, ok := parseFilename(fn); !ok {
+		return target{}, false
+	}
+	if parts[0] == "yank" {
+		if fn != parts[2] {
+			return target{}, false
+		}
+		return target{kind: kYank, project: parts[1], filename: parts[2]}, true
+	}
+	return target{kind: kFile, project: parts[1], filename: parts[2]}, true
 }

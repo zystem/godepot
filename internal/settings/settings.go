@@ -250,6 +250,22 @@ func (s *Settings) checkLDAP(add func(string, ...any)) {
 	if l == nil {
 		return
 	}
+	checkLDAPURL(l, add)
+	for _, f := range []struct{ name, v string }{{"bind_dn", l.BindDN}, {"user_base", l.UserBase}, {"user_filter", l.UserFilter}} {
+		if f.v == "" {
+			add("ldap: %s is required", f.name)
+		}
+	}
+	if l.PasswordEnv != "" && !envNameRE.MatchString(l.PasswordEnv) {
+		add("ldap: password_env names an environment variable (letters, digits, '_')")
+	}
+	checkLDAPFilters(l, add)
+	if l.Refresh != nil && time.Duration(*l.Refresh) <= 0 {
+		add("ldap: refresh must be more than 0")
+	}
+}
+
+func checkLDAPURL(l *LDAP, add func(string, ...any)) {
 	p, err := url.Parse(l.URL)
 	switch {
 	case err != nil || p.Host == "" || (p.Scheme != "ldaps" && p.Scheme != "ldap"):
@@ -261,14 +277,9 @@ func (s *Settings) checkLDAP(add func(string, ...any)) {
 	case p.User != nil || p.RawQuery != "" || strings.Trim(p.Path, "/") != "":
 		add("ldap: url has a user name, a path or a query")
 	}
-	for _, f := range []struct{ name, v string }{{"bind_dn", l.BindDN}, {"user_base", l.UserBase}, {"user_filter", l.UserFilter}} {
-		if f.v == "" {
-			add("ldap: %s is required", f.name)
-		}
-	}
-	if l.PasswordEnv != "" && !envNameRE.MatchString(l.PasswordEnv) {
-		add("ldap: password_env names an environment variable (letters, digits, '_')")
-	}
+}
+
+func checkLDAPFilters(l *LDAP, add func(string, ...any)) {
 	if l.UserFilter != "" && !strings.Contains(l.UserFilter, "{user}") {
 		add("ldap: user_filter has no {user}: it would find the same entry for every name")
 	}
@@ -277,9 +288,6 @@ func (s *Settings) checkLDAP(add func(string, ...any)) {
 	}
 	if l.GroupBase == "" && (l.GroupFilter != "" || l.GroupName != "") {
 		add("ldap: group_filter and group_name need group_base")
-	}
-	if l.Refresh != nil && time.Duration(*l.Refresh) <= 0 {
-		add("ldap: refresh must be more than 0")
 	}
 }
 
@@ -331,6 +339,29 @@ func (s *Settings) IssuerByURL(address string) *Issuer {
 var identifying = []string{"sub", "repository", "repository_id", "repository_owner", "repository_owner_id", "project_path", "project_id", "namespace_path", "namespace_id"}
 
 func (s *Settings) checkTrust(add func(string, ...any)) {
+	names := s.checkIssuers(add)
+	for i, t := range s.Trusts {
+		who := fmt.Sprintf("trust %d (account %q)", i+1, t.Account)
+		if !names[t.Issuer] {
+			add("%s: issuer %q is not one of the issuers", who, t.Issuer)
+		}
+		if err := auth.CheckName(t.Account); err != nil {
+			add("%s: %v", who, err)
+		}
+		checkClaims(who, &t, add)
+		if slices.Contains(t.Actions, auth.Admin) {
+			add("%s: actions: a job is never given admin", who)
+		}
+		for _, g := range t.Scope() {
+			if err := g.Check(); err != nil {
+				add("%s: %v", who, err)
+			}
+		}
+	}
+}
+
+// checkIssuers checks the issuers and returns their names.
+func (s *Settings) checkIssuers(add func(string, ...any)) map[string]bool {
 	names, urls := map[string]bool{}, map[string]bool{}
 	for i, is := range s.Issuers {
 		who := fmt.Sprintf("issuer %d (%q)", i+1, is.Name)
@@ -348,48 +379,40 @@ func (s *Settings) checkTrust(add func(string, ...any)) {
 			if a.v == "" && a.name == "jwks_url" {
 				continue
 			}
-			p, err := url.Parse(a.v)
-			switch {
-			case err != nil || p.Host == "" || (p.Scheme != "https" && p.Scheme != "http"):
-				add("%s: %s is %q: it must be an address like https://issuer.example.com", who, a.name, a.v)
-			case p.Scheme == "http" && !is.AllowPrivate:
-				add("%s: %s is not https (only an issuer with allow_private may be http)", who, a.name)
-			case p.User != nil || p.RawQuery != "" || p.Fragment != "":
-				add("%s: %s has a user name, a query or a fragment", who, a.name)
-			}
+			checkIssuerAddress(who, a.name, a.v, &is, add)
 		}
 		if is.Audience == "" {
 			add("%s: audience is required: without it a token meant for another service would be taken", who)
 		}
 	}
-	for i, t := range s.Trusts {
-		who := fmt.Sprintf("trust %d (account %q)", i+1, t.Account)
-		if !names[t.Issuer] {
-			add("%s: issuer %q is not one of the issuers", who, t.Issuer)
+	return names
+}
+
+func checkIssuerAddress(who, name, value string, is *Issuer, add func(string, ...any)) {
+	p, err := url.Parse(value)
+	switch {
+	case err != nil || p.Host == "" || (p.Scheme != "https" && p.Scheme != "http"):
+		add("%s: %s is %q: it must be an address like https://issuer.example.com", who, name, value)
+	case p.Scheme == "http" && !is.AllowPrivate:
+		add("%s: %s is not https (only an issuer with allow_private may be http)", who, name)
+	case p.User != nil || p.RawQuery != "" || p.Fragment != "":
+		add("%s: %s has a user name, a query or a fragment", who, name)
+	}
+}
+
+// checkClaims checks the patterns of the claims of a trust, and that one of them pins who the job is.
+func checkClaims(who string, t *Trust, add func(string, ...any)) {
+	pinned := false
+	for name, pattern := range t.Claims {
+		if err := auth.CheckPattern(pattern); err != nil {
+			add("%s: claims %q: %v", who, name, err)
 		}
-		if err := auth.CheckName(t.Account); err != nil {
-			add("%s: %v", who, err)
+		if slices.Contains(identifying, name) && !strings.HasPrefix(pattern, "*") {
+			pinned = true
 		}
-		pinned := false
-		for name, pattern := range t.Claims {
-			if err := auth.CheckPattern(pattern); err != nil {
-				add("%s: claims %q: %v", who, name, err)
-			}
-			if slices.Contains(identifying, name) && !strings.HasPrefix(pattern, "*") {
-				pinned = true
-			}
-		}
-		if !pinned {
-			add("%s: claims must pin who the job is: one of %s, with a value that does not begin with \"*\"", who, strings.Join(identifying, ", "))
-		}
-		if slices.Contains(t.Actions, auth.Admin) {
-			add("%s: actions: a job is never given admin", who)
-		}
-		for _, g := range t.Scope() {
-			if err := g.Check(); err != nil {
-				add("%s: %v", who, err)
-			}
-		}
+	}
+	if !pinned {
+		add("%s: claims must pin who the job is: one of %s, with a value that does not begin with \"*\"", who, strings.Join(identifying, ", "))
 	}
 }
 
@@ -420,100 +443,127 @@ func (s *Settings) Check() error {
 	add := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
 	seen := map[string]bool{}
 	for i, r := range s.Repositories {
-		who := fmt.Sprintf("repository %d (%q)", i+1, r.Name)
-		if err := auth.CheckName(r.Name); err != nil {
-			add("%s: %v", who, err)
-		}
-		if seen[r.Name] {
-			add("%s: the name is used twice", who)
-		}
-		seen[r.Name] = true
-		if !formats[r.Format] {
-			add("%s: the format %q is not known (known: raw, oci, go, pypi, npm, maven)", who, r.Format)
-		}
-		switch r.Kind {
-		case "hosted":
-			if r.Upstream != nil || len(r.Members) > 0 || r.WriteTo != "" || len(r.Claims) > 0 || r.Merge {
-				add("%s: upstream is for a proxy; members, write_to, claims and merge are for a group", who)
-			}
-		case "proxy":
-			s.checkProxy(who, &r, add)
-		case "group":
-			s.checkGroup(who, &r, add)
-		default:
-			add("%s: kind %q is not known: use hosted, proxy or group", who, r.Kind)
-		}
-		if r.Kind != "hosted" && (len(r.OverwritePaths) > 0 || len(r.ImmutableTags) > 0 || r.QuotaBytes != 0 || r.QuotaComponents != 0) {
-			add("%s: overwrite_paths, immutable_tags and quotas are for a hosted repository", who)
-		} else if r.Format == "oci" {
-			if len(r.OverwritePaths) > 0 {
-				add("%s: overwrite_paths is for the format raw; an OCI repository has immutable_tags", who)
-			}
-			if r.QuotaBytes != 0 || r.QuotaComponents != 0 {
-				add("%s: a quota is not built for the format oci yet", who)
-			}
-			for _, p := range r.ImmutableTags {
-				if err := auth.CheckPattern(p); err != nil {
-					add("%s: immutable_tags: %v", who, err)
-				}
-			}
-		} else if len(r.ImmutableTags) > 0 {
-			add("%s: immutable_tags is for the format oci", who)
-		} else if (r.Format == "go" || r.Format == "pypi" || r.Format == "npm" || r.Format == "maven") && len(r.OverwritePaths) > 0 {
-			add("%s: overwrite_paths is for the format raw; a published file of this format is never overwritten", who)
-		}
-		if r.QuotaBytes < 0 || r.QuotaComponents < 0 {
-			add("%s: a quota is negative", who)
-		}
-		if c := r.Cleanup; c != nil {
-			switch {
-			case r.Kind == "group":
-				add("%s: cleanup is for a hosted or a proxy repository, not a group (clean the members)", who)
-			case r.Format == "oci":
-				add("%s: cleanup is not built for the format oci yet", who)
-			}
-			if (c.RemoveOlderDays != nil && *c.RemoveOlderDays < 0) || c.KeepNewest < 0 || c.KeepReadDays < 0 {
-				add("%s: cleanup: a number of days or versions is negative", who)
-			}
-			if c.Enforce && c.RemoveOlderDays == nil {
-				add("%s: cleanup: enforce is true and no remove_older_days is set: nothing would ever be removed", who)
-			}
-			for _, p := range c.Keep {
-				if err := auth.CheckPattern(p); err != nil {
-					add("%s: cleanup keep: %v", who, err)
-				}
-			}
-		}
-		for _, p := range r.OverwritePaths {
-			if err := auth.CheckPattern(p); err != nil {
-				add("%s: overwrite_paths: %v", who, err)
-			}
-		}
+		s.checkRepo(i, &r, seen, add)
 	}
 	for i, g := range s.Grants {
-		who := fmt.Sprintf("grant %d (account %q)", i+1, g.Account)
-		switch {
-		case g.Group != "":
-			who = fmt.Sprintf("grant %d (group %q)", i+1, g.Group)
-			if g.Account != "" {
-				add("%s: a grant is for an account or for a group, not both", who)
-			}
-			if s.LDAP == nil || s.LDAP.GroupBase == "" {
-				add("%s: groups need ldap with a group_base", who)
-			}
-		default:
-			if err := auth.CheckName(g.Account); err != nil {
-				add("%s: %v", who, err)
-			}
-		}
-		if err := g.Check(); err != nil {
-			add("%s: %v", who, err)
-		}
+		s.checkGrant(i, &g, add)
 	}
 	s.checkTrust(add)
 	s.checkLDAP(add)
 	s.Limits().check(add)
 	return errors.Join(errs...)
+}
+
+// checkRepo checks the repository number i; seen holds the names of the ones before it.
+func (s *Settings) checkRepo(i int, r *Repo, seen map[string]bool, add func(string, ...any)) {
+	who := fmt.Sprintf("repository %d (%q)", i+1, r.Name)
+	if err := auth.CheckName(r.Name); err != nil {
+		add("%s: %v", who, err)
+	}
+	if seen[r.Name] {
+		add("%s: the name is used twice", who)
+	}
+	seen[r.Name] = true
+	if !formats[r.Format] {
+		add("%s: the format %q is not known (known: raw, oci, go, pypi, npm, maven)", who, r.Format)
+	}
+	s.checkKind(who, r, add)
+	checkHostedOnly(who, r, add)
+	if r.QuotaBytes < 0 || r.QuotaComponents < 0 {
+		add("%s: a quota is negative", who)
+	}
+	if c := r.Cleanup; c != nil {
+		checkCleanup(who, r, c, add)
+	}
+	for _, p := range r.OverwritePaths {
+		if err := auth.CheckPattern(p); err != nil {
+			add("%s: overwrite_paths: %v", who, err)
+		}
+	}
+}
+
+// checkKind checks what the kind of a repository allows and needs.
+func (s *Settings) checkKind(who string, r *Repo, add func(string, ...any)) {
+	switch r.Kind {
+	case "hosted":
+		if r.Upstream != nil || len(r.Members) > 0 || r.WriteTo != "" || len(r.Claims) > 0 || r.Merge {
+			add("%s: upstream is for a proxy; members, write_to, claims and merge are for a group", who)
+		}
+	case "proxy":
+		s.checkProxy(who, r, add)
+	case "group":
+		s.checkGroup(who, r, add)
+	default:
+		add("%s: kind %q is not known: use hosted, proxy or group", who, r.Kind)
+	}
+}
+
+// checkHostedOnly checks the settings that only a hosted repository has (overwrite_paths, immutable_tags, the quotas), and that they fit the format.
+func checkHostedOnly(who string, r *Repo, add func(string, ...any)) {
+	switch {
+	case r.Kind != "hosted" && (len(r.OverwritePaths) > 0 || len(r.ImmutableTags) > 0 || r.QuotaBytes != 0 || r.QuotaComponents != 0):
+		add("%s: overwrite_paths, immutable_tags and quotas are for a hosted repository", who)
+	case r.Format == "oci":
+		checkOCISettings(who, r, add)
+	case len(r.ImmutableTags) > 0:
+		add("%s: immutable_tags is for the format oci", who)
+	case (r.Format == "go" || r.Format == "pypi" || r.Format == "npm" || r.Format == "maven") && len(r.OverwritePaths) > 0:
+		add("%s: overwrite_paths is for the format raw; a published file of this format is never overwritten", who)
+	}
+}
+
+// checkOCISettings checks what a repository of the format oci may have.
+func checkOCISettings(who string, r *Repo, add func(string, ...any)) {
+	if len(r.OverwritePaths) > 0 {
+		add("%s: overwrite_paths is for the format raw; an OCI repository has immutable_tags", who)
+	}
+	if r.QuotaBytes != 0 || r.QuotaComponents != 0 {
+		add("%s: a quota is not built for the format oci yet", who)
+	}
+	for _, p := range r.ImmutableTags {
+		if err := auth.CheckPattern(p); err != nil {
+			add("%s: immutable_tags: %v", who, err)
+		}
+	}
+}
+
+func checkCleanup(who string, r *Repo, c *Cleanup, add func(string, ...any)) {
+	switch {
+	case r.Kind == "group":
+		add("%s: cleanup is for a hosted or a proxy repository, not a group (clean the members)", who)
+	case r.Format == "oci":
+		add("%s: cleanup is not built for the format oci yet", who)
+	}
+	if (c.RemoveOlderDays != nil && *c.RemoveOlderDays < 0) || c.KeepNewest < 0 || c.KeepReadDays < 0 {
+		add("%s: cleanup: a number of days or versions is negative", who)
+	}
+	if c.Enforce && c.RemoveOlderDays == nil {
+		add("%s: cleanup: enforce is true and no remove_older_days is set: nothing would ever be removed", who)
+	}
+	for _, p := range c.Keep {
+		if err := auth.CheckPattern(p); err != nil {
+			add("%s: cleanup keep: %v", who, err)
+		}
+	}
+}
+
+// checkGrant checks the grant number i: for an account or for a group, and its rights.
+func (s *Settings) checkGrant(i int, g *Rule, add func(string, ...any)) {
+	who := fmt.Sprintf("grant %d (account %q)", i+1, g.Account)
+	if g.Group != "" {
+		who = fmt.Sprintf("grant %d (group %q)", i+1, g.Group)
+		if g.Account != "" {
+			add("%s: a grant is for an account or for a group, not both", who)
+		}
+		if s.LDAP == nil || s.LDAP.GroupBase == "" {
+			add("%s: groups need ldap with a group_base", who)
+		}
+	} else if err := auth.CheckName(g.Account); err != nil {
+		add("%s: %v", who, err)
+	}
+	if err := g.Check(); err != nil {
+		add("%s: %v", who, err)
+	}
 }
 
 func (s *Settings) checkProxy(who string, r *Repo, add func(string, ...any)) {
@@ -525,6 +575,28 @@ func (s *Settings) checkProxy(who string, r *Repo, add func(string, ...any)) {
 		add("%s: a proxy has an upstream: {\"url\": ...}", who)
 		return
 	}
+	checkUpstreamURL(who, u, add)
+	checkUpstreamCredentials(who, u, add)
+	for _, h := range append(append([]string{}, u.TokenHosts...), u.FileHosts...) {
+		if h == "" || strings.ContainsAny(h, "/: ") {
+			add("%s: upstream.token_hosts and file_hosts have %q: a host name with no port or path", who, h)
+		}
+	}
+	if u.MaxPerSecond < 0 || u.MaxConcurrent < 0 {
+		add("%s: upstream.max_per_second and max_concurrent are not negative", who)
+	}
+	checkUpstreamPolicy(who, r, u, add)
+	if len(u.ImmutablePaths) > 0 && r.Format != "raw" {
+		add("%s: upstream.immutable_paths is for the format raw", who)
+	}
+	for _, pat := range u.ImmutablePaths {
+		if err := auth.CheckPattern(pat); err != nil {
+			add("%s: upstream.immutable_paths: %v", who, err)
+		}
+	}
+}
+
+func checkUpstreamURL(who string, u *Upstream, add func(string, ...any)) {
 	p, err := url.Parse(u.URL)
 	switch {
 	case err != nil || (p.Scheme != "http" && p.Scheme != "https") || p.Host == "":
@@ -532,6 +604,9 @@ func (s *Settings) checkProxy(who string, r *Repo, add func(string, ...any)) {
 	case p.User != nil || p.RawQuery != "" || p.Fragment != "":
 		add("%s: upstream.url has a user name, a query or a fragment: credentials are given with the API, or with password_env or token_env", who)
 	}
+}
+
+func checkUpstreamCredentials(who string, u *Upstream, add func(string, ...any)) {
 	for _, e := range []struct{ name, v string }{{"password_env", u.PasswordEnv}, {"token_env", u.TokenEnv}} {
 		if e.v != "" && !envNameRE.MatchString(e.v) {
 			add("%s: upstream.%s names an environment variable (letters, digits, '_')", who, e.name)
@@ -543,14 +618,10 @@ func (s *Settings) checkProxy(who string, r *Repo, add func(string, ...any)) {
 	if u.PasswordEnv != "" && u.TokenEnv != "" {
 		add("%s: upstream has both password_env and token_env: use one", who)
 	}
-	for _, h := range append(append([]string{}, u.TokenHosts...), u.FileHosts...) {
-		if h == "" || strings.ContainsAny(h, "/: ") {
-			add("%s: upstream.token_hosts and file_hosts have %q: a host name with no port or path", who, h)
-		}
-	}
-	if u.MaxPerSecond < 0 || u.MaxConcurrent < 0 {
-		add("%s: upstream.max_per_second and max_concurrent are not negative", who)
-	}
+}
+
+// checkUpstreamPolicy checks the cooldown, the allow list and the block list of a proxy, and that they fit the format.
+func checkUpstreamPolicy(who string, r *Repo, u *Upstream, add func(string, ...any)) {
 	if u.Cooldown != nil && r.Format != "npm" && r.Format != "pypi" && r.Format != "go" {
 		add("%s: upstream.cooldown is for the formats npm, pypi and go (the others give no time of publication that can be trusted)", who)
 	}
@@ -569,14 +640,6 @@ func (s *Settings) checkProxy(who string, r *Repo, add func(string, ...any)) {
 	}
 	if len(u.Allow) > 0 && u.Cooldown == nil {
 		add("%s: upstream.allow lifts the cooldown and there is none: set upstream.cooldown, or remove allow", who)
-	}
-	if len(u.ImmutablePaths) > 0 && r.Format != "raw" {
-		add("%s: upstream.immutable_paths is for the format raw", who)
-	}
-	for _, pat := range u.ImmutablePaths {
-		if err := auth.CheckPattern(pat); err != nil {
-			add("%s: upstream.immutable_paths: %v", who, err)
-		}
 	}
 }
 
