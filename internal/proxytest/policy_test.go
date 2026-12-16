@@ -194,10 +194,10 @@ func newGoTimeUp(t *testing.T, module string, times map[string]time.Time) *goTim
 			vs = append(vs, v)
 		}
 		sortVersions(vs)
-		switch {
-		case p == module+"/@v/list":
+		switch p {
+		case module + "/@v/list":
 			_, _ = w.Write([]byte(strings.Join(vs, "\n") + "\n"))
-		case p == module+"/@latest":
+		case module + "/@latest":
 			v := vs[len(vs)-1]
 			_, _ = w.Write([]byte(`{"Version":"` + v + `","Time":"` + times[v].UTC().Format(time.RFC3339) + `"}`))
 		default:

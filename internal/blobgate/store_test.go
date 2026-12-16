@@ -31,7 +31,7 @@ func TestTheStoreOfTheLayer(t *testing.T) {
 		t.Fatal(err)
 	}
 	const key = "adapter-test/one"
-	defer s.Delete(ctx, key)
+	defer func() { _ = s.Delete(ctx, key) }() // cleanup of a test: a failure only leaves a row
 	n, err := s.Put(ctx, key, strings.NewReader("0123456789"))
 	if err != nil || n != 10 {
 		t.Fatalf("put: %d %v", n, err)
@@ -49,7 +49,7 @@ func TestTheStoreOfTheLayer(t *testing.T) {
 	if got, _ := io.ReadAll(rc); string(got) != "345" {
 		t.Fatalf("range: %q", got)
 	}
-	rc.Close()
+	_ = rc.Close()
 	var seen []string
 	if err := s.List(ctx, "adapter-test/", func(e blob.Entry) error {
 		seen = append(seen, e.Key)

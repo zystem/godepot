@@ -98,7 +98,7 @@ func (a *app) resealTo(ctx context.Context, to string, dry bool) error {
 		return err
 	}
 	if mode == to && (to == seal.ModeLocal || key == a.cfg.Hsmgate.Key) {
-		fmt.Fprintf(a.out, "the database is sealed in the mode %s already: nothing to do\n", to)
+		fprintf(a.out, "the database is sealed in the mode %s already: nothing to do\n", to)
 		return nil
 	}
 	fail := func(err error) error { return fmt.Errorf("reseal -to %s: %w", to, err) }
@@ -125,7 +125,7 @@ func (a *app) resealTo(ctx context.Context, to string, dry bool) error {
 			if err != nil {
 				return fail(err)
 			}
-			fmt.Fprintf(a.out, "the database had no secrets sealed: it is now in the mode %s, with the key %q\n", to, h.KeyName)
+			fprintf(a.out, "the database had no secrets sealed: it is now in the mode %s, with the key %q\n", to, h.KeyName)
 			return nil
 		}
 		old, err := seal.ReadKey(a.cfg.SealKeyFile)
@@ -144,7 +144,7 @@ func (a *app) resealTo(ctx context.Context, to string, dry bool) error {
 			if _, _, err := seal.Open(ctx, a.db, a.cfg.SealKeyFile, time.Now()); err != nil {
 				return fail(err)
 			}
-			fmt.Fprintln(a.out, "the database had no secrets sealed: it is now in the mode local")
+			fprintln(a.out, "the database had no secrets sealed: it is now in the mode local")
 			return nil
 		}
 		next, _, err := seal.MakeKey(a.cfg.SealKeyFile)
@@ -157,14 +157,14 @@ func (a *app) resealTo(ctx context.Context, to string, dry bool) error {
 		}
 	}
 	if dry {
-		fmt.Fprintf(a.out, "dry run: %d secrets were opened and sealed again and opened once more, and nothing was written; the database is still in the mode %s\n", n, mode)
+		fprintf(a.out, "dry run: %d secrets were opened and sealed again and opened once more, and nothing was written; the database is still in the mode %s\n", n, mode)
 		return nil
 	}
 	a.audit.Record(ctx, audit.Event{Actor: "cli", Action: "seal.reseal", Result: audit.OK, Detail: fmt.Sprintf("%d secrets, mode %s to %s", n, mode, to)})
 	if to == seal.ModeRows {
-		fmt.Fprintf(a.out, "%d secrets are sealed by hsmgate (key %q): give every replica GODEPOT_SEAL_MODE=%s and the settings of hsmgate, and restart it; the key file may be kept as a copy\n", n, h.KeyName, seal.ModeRows)
+		fprintf(a.out, "%d secrets are sealed by hsmgate (key %q): give every replica GODEPOT_SEAL_MODE=%s and the settings of hsmgate, and restart it; the key file may be kept as a copy\n", n, h.KeyName, seal.ModeRows)
 	} else {
-		fmt.Fprintf(a.out, "%d secrets are sealed with the key of %s: take GODEPOT_SEAL_MODE=%s out (or set it to local), give every replica that file as GODEPOT_SEAL_KEY_FILE, and restart it\n", n, a.cfg.SealKeyFile, seal.ModeRows)
+		fprintf(a.out, "%d secrets are sealed with the key of %s: take GODEPOT_SEAL_MODE=%s out (or set it to local), give every replica that file as GODEPOT_SEAL_KEY_FILE, and restart it\n", n, a.cfg.SealKeyFile, seal.ModeRows)
 	}
 	return nil
 }
@@ -173,7 +173,7 @@ func (a *app) resealTo(ctx context.Context, to string, dry bool) error {
 // of hsmgate and the tenant: no database and no blobgate. The ciphertext is printed only after hsmgate opened it again and gave the same secret.
 func sealBlobgateSecret(args []string, env func(string) string, in io.Reader, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
-		fmt.Fprintln(stderr, "godepot seal-blobgate-secret takes no arguments: the secret is the first line of the standard input")
+		fprintln(stderr, "godepot seal-blobgate-secret takes no arguments: the secret is the first line of the standard input")
 		return exitUsage
 	}
 	var errs []error
@@ -183,31 +183,31 @@ func sealBlobgateSecret(args []string, env func(string) string, in io.Reader, st
 		errs = append(errs, errors.New("GODEPOT_BLOBGATE_TENANT is required: the secret is sealed for that tenant"))
 	}
 	if len(errs) > 0 {
-		fmt.Fprintf(stderr, "godepot seal-blobgate-secret: the settings are not right:\n%s\n", indent(errors.Join(errs...).Error()))
+		fprintf(stderr, "godepot seal-blobgate-secret: the settings are not right:\n%s\n", indent(errors.Join(errs...).Error()))
 		return exitFailed
 	}
 	line, err := bufio.NewReader(in).ReadString('\n')
 	if err != nil && line == "" {
-		fmt.Fprintln(stderr, "godepot seal-blobgate-secret: the secret is the first line of the standard input")
+		fprintln(stderr, "godepot seal-blobgate-secret: the secret is the first line of the standard input")
 		return exitUsage
 	}
 	line = strings.TrimRight(line, "\r\n")
 	if len(line) < 16 {
-		fmt.Fprintln(stderr, "godepot seal-blobgate-secret: the secret of a tenant is at least 16 characters")
+		fprintln(stderr, "godepot seal-blobgate-secret: the secret of a tenant is at least 16 characters")
 		return exitFailed
 	}
 	hs, err := newHsmgate(h)
 	if err != nil {
-		fmt.Fprintf(stderr, "godepot seal-blobgate-secret: %v\n", err)
+		fprintf(stderr, "godepot seal-blobgate-secret: %v\n", err)
 		return exitFailed
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	ct, err := hs.SealValue(ctx, seal.TenantContext(tenant), line)
 	if err != nil {
-		fmt.Fprintf(stderr, "godepot seal-blobgate-secret: %v\n", err)
+		fprintf(stderr, "godepot seal-blobgate-secret: %v\n", err)
 		return exitFailed
 	}
-	fmt.Fprintln(stdout, ct)
+	fprintln(stdout, ct)
 	return 0
 }

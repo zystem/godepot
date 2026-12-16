@@ -71,7 +71,7 @@ func (m *Maven) putFile(w http.ResponseWriter, r *http.Request, q format.Request
 		}
 	}
 	p, _ := json.Marshal(props{SHA1: hex.EncodeToString(sums["sha1"].Sum(nil)), MD5: hex.EncodeToString(sums["md5"].Sum(nil)), SHA512: hex.EncodeToString(sums["sha512"].Sum(nil))})
-	m.Raw.Commit(w, ctx, q, q.Path, up, contentType(t), string(p))
+	m.Commit(w, ctx, q, q.Path, up, contentType(t), string(p))
 }
 
 func contentType(t target) string {
@@ -90,7 +90,7 @@ func (m *Maven) checkPOM(ctx context.Context, digest string, t target) string {
 	if err != nil {
 		return "the pom cannot be read back: try again"
 	}
-	defer rc.Close()
+	defer func() { _ = rc.Close() }() // read side: a failed close loses nothing
 	if info.Size > maxPOM {
 		return "a pom is at most 10 MiB"
 	}

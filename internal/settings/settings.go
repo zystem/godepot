@@ -506,7 +506,7 @@ func (s *Settings) Check() error {
 				add("%s: %v", who, err)
 			}
 		}
-		if err := g.Grant.Check(); err != nil {
+		if err := g.Check(); err != nil {
 			add("%s: %v", who, err)
 		}
 	}
@@ -731,7 +731,7 @@ func (s *Settings) Allows(p *auth.Principal, repo, path, action string) bool {
 		return true
 	}
 	for _, g := range s.Grants {
-		if ((g.Account != "" && g.Account == p.Account) || (g.Group != "" && p.InGroup(g.Group))) && g.Grant.Allows(repo, path, action) {
+		if ((g.Account != "" && g.Account == p.Account) || (g.Group != "" && p.InGroup(g.Group))) && g.Allows(repo, path, action) {
 			return true
 		}
 	}

@@ -298,7 +298,7 @@ func hsmgateModes(t *testing.T, hs hsmService) {
 	stop := func() {
 		stopServing()
 		if !stopped {
-			<-done
+			ended(t, done)
 			stopped = true
 		}
 	}
@@ -306,7 +306,7 @@ func hsmgateModes(t *testing.T, hs hsmService) {
 	for i := 0; ; i++ {
 		resp, err := http.Get("http://127.0.0.1:18192/readyz")
 		if err == nil {
-			resp.Body.Close()
+			_ = resp.Body.Close()
 			if resp.StatusCode == 200 {
 				break
 			}
@@ -323,7 +323,7 @@ func hsmgateModes(t *testing.T, hs hsmService) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }() // read side: a failed close loses nothing
 		b, _ := io.ReadAll(resp.Body)
 		return resp.StatusCode, string(bytes.TrimSpace(b))
 	}
@@ -379,7 +379,7 @@ func newRealHsmgate(t *testing.T, bin string) *realHsmgate {
 	if l, err := net.Listen("tcp", r.addr); err != nil {
 		t.Fatalf("the port of the service is taken: %v", err)
 	} else {
-		l.Close()
+		_ = l.Close()
 	}
 	r.start(t) // makes the files
 	r.stop()
@@ -415,7 +415,7 @@ func (r *realHsmgate) start(t *testing.T) {
 	}
 	for i := 0; ; i++ {
 		if c, err := net.DialTimeout("tcp", r.addr, 200*time.Millisecond); err == nil {
-			c.Close()
+			_ = c.Close()
 			return
 		}
 		if i == 100 {
@@ -446,7 +446,7 @@ func (r *realHsmgate) setDown(down bool) {
 		}
 		for range 100 {
 			if c, err := net.DialTimeout("tcp", r.addr, 200*time.Millisecond); err == nil {
-				c.Close()
+				_ = c.Close()
 				return
 			}
 			time.Sleep(100 * time.Millisecond)

@@ -115,7 +115,7 @@ func TestRawProxyStreamsWhileFetching(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }() // read side: a failed close loses nothing
 	got := make([]byte, 100000)
 	if _, err := io.ReadFull(resp.Body, got); err != nil { // this returns only if bytes came while the upstream is still holding the rest
 		t.Fatal(err)
@@ -152,7 +152,7 @@ func TestRawProxyUpstreamDiesInTheBody(t *testing.T) {
 		_, _ = w.Write(data[:40000])
 		w.(http.Flusher).Flush()
 		conn, _, _ := w.(http.Hijacker).Hijack()
-		conn.Close()
+		_ = conn.Close()
 	})
 	r := newRig(t, proxyRaw(f, ""))
 	a := r.do("GET", "/repository/up/dies.bin", nil)

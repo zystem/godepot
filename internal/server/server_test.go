@@ -116,7 +116,7 @@ func (r *rig) do(method, path, token string, body io.Reader, headers ...string) 
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }() // read side: a failed close loses nothing
 	b, _ := io.ReadAll(resp.Body)
 	return resp.StatusCode, resp.Header, b
 }
@@ -364,12 +364,12 @@ func TestAccess(t *testing.T) {
 	if err != nil || resp.StatusCode != 200 {
 		t.Fatalf("basic: %v %v", resp, err)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	req.Header.Set("Authorization", "Digest x")
 	if resp, _ = http.DefaultClient.Do(req); resp.StatusCode != 401 {
 		t.Fatalf("a scheme that is not known: %d", resp.StatusCode)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	// an unknown repository, a format with no door
 	r.want(404, "GET", "/repository/nothing/x", r.admin, "")
 	// an account that is disabled loses every token at once

@@ -110,7 +110,7 @@ func (h *OCI) getBlob(w http.ResponseWriter, r *http.Request, q format.Request, 
 		h.unavailable(w, err)
 		return
 	}
-	defer rc.Close()
+	defer func() { _ = rc.Close() }() // read side: a failed close loses nothing
 	w.WriteHeader(code)
 	_, _ = format.CopyPaced(w, rc, h.Rate.Get()) // a client that goes away, or is too slow, ends the copy; the status has been sent
 }

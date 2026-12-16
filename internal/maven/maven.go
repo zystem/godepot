@@ -196,7 +196,7 @@ func (m *Maven) compute(ctx context.Context, digest, algo string) (string, error
 	if err != nil {
 		return "", err
 	}
-	defer rc.Close()
+	defer func() { _ = rc.Close() }() // read side: a failed close loses nothing
 	h := newHash(algo)
 	if _, err := io.Copy(h, rc); err != nil {
 		return "", err

@@ -87,7 +87,7 @@ func (h *OCI) hasName(ctx context.Context, l *settings.Repo, image string) (bool
 	if err != nil {
 		return false, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }() // read side: a failed close loses nothing
 	if resp.StatusCode == http.StatusOK {
 		return true, nil
 	}
@@ -257,7 +257,7 @@ func (h *OCI) pullManifest(ctx context.Context, q format.Request, cl *upstream.C
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }() // read side: a failed close loses nothing
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusNotFound, http.StatusUnauthorized, http.StatusForbidden:
@@ -426,7 +426,7 @@ func (h *OCI) proxyBlobHead(w http.ResponseWriter, r *http.Request, cl *upstream
 		h.upstreamFailed(w, err)
 		return
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }() // read side: a failed close loses nothing
 	if resp.StatusCode != http.StatusOK {
 		if upstream.Missing(resp.StatusCode) {
 			cl.Miss(r.Context(), name)
@@ -454,7 +454,7 @@ func (h *OCI) fetchBlob(w http.ResponseWriter, r *http.Request, q format.Request
 		h.upstreamFailed(w, err)
 		return err, false
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }() // read side: a failed close loses nothing
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusNotFound, http.StatusUnauthorized, http.StatusForbidden:
@@ -554,7 +554,7 @@ func (h *OCI) proxyTags(w http.ResponseWriter, r *http.Request, q format.Request
 		h.upstreamFailed(w, err)
 		return
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }() // read side: a failed close loses nothing
 	if resp.StatusCode != http.StatusOK {
 		h.fail(w, http.StatusNotFound, "NAME_UNKNOWN", "the upstream has no such name", nil)
 		return

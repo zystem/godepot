@@ -171,7 +171,7 @@ func (c *Cluster) serve() {
 			return
 		}
 		go func() {
-			defer conn.Close()
+			defer func() { _ = conn.Close() }() // read side: a failed close loses nothing
 			first, all := int(c.next.Add(1)), c.nodes()
 			var order []Node
 			for pass := 0; pass < 2 && len(order) == 0; pass++ {
@@ -187,7 +187,7 @@ func (c *Cluster) serve() {
 				if err != nil {
 					continue
 				}
-				defer b.Close()
+				defer func() { _ = b.Close() }()                       // read side: a failed close loses nothing
 				go func() { _, _ = io.Copy(b, conn); _ = b.Close() }() // the client ended its side: end the node's, whatever the copy said
 				_, _ = io.Copy(conn, b)
 				return
@@ -203,7 +203,7 @@ func (c *Cluster) Status(n Node) (state string, nodes int) {
 	if err != nil {
 		return "", 0
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }() // read side: a failed close loses nothing
 	var s struct {
 		Store struct {
 			Raft struct {
@@ -277,7 +277,7 @@ func Size(url string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }() // read side: a failed close loses nothing
 	var s struct {
 		Store struct {
 			Nodes []any `json:"nodes"`

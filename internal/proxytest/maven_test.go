@@ -102,7 +102,7 @@ func TestMavenHosted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != 401 {
 		t.Fatalf("anonymous: %d", resp.StatusCode)
 	}
@@ -297,6 +297,6 @@ func TestMavenGroup(t *testing.T) {
 }
 
 func readAll(resp *http.Response) ([]byte, error) {
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }() // read side: a failed close loses nothing
 	return io.ReadAll(resp.Body)
 }

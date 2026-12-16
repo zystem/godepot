@@ -49,7 +49,7 @@ func TestRqliteLeaderIsKilled(t *testing.T) {
 	sctx, stop := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() { done <- a.serve(sctx) }()
-	t.Cleanup(func() { stop(); <-done })
+	t.Cleanup(func() { stop(); ended(t, done) })
 	base := "http://127.0.0.1:18180/repository/files/"
 	call := func(method, path string, body []byte) (int, []byte, error) {
 		req, _ := http.NewRequest(method, base+path, bytes.NewReader(body))
@@ -58,7 +58,7 @@ func TestRqliteLeaderIsKilled(t *testing.T) {
 		if err != nil {
 			return 0, nil, err
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }() // read side: a failed close loses nothing
 		b, err := io.ReadAll(resp.Body)
 		return resp.StatusCode, b, err
 	}

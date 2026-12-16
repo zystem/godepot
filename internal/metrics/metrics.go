@@ -81,7 +81,7 @@ func (r *Registry) Render(w io.Writer) {
 	fams := append([]*family(nil), r.order...)
 	r.mu.Unlock()
 	for _, f := range fams {
-		fmt.Fprintf(w, "# HELP %s %s\n# TYPE %s %s\n", f.name, f.help, f.name, f.typ)
+		_, _ = fmt.Fprintf(w, "# HELP %s %s\n# TYPE %s %s\n", f.name, f.help, f.name, f.typ) // a client or a terminal that has gone has nobody to tell
 		f.mu.Lock()
 		keys := make([]string, 0, len(f.vals))
 		for k := range f.vals {
@@ -94,9 +94,9 @@ func (r *Registry) Render(w io.Writer) {
 		}
 		for _, k := range keys {
 			if f.label == "" {
-				fmt.Fprintf(w, "%s %d\n", f.name, f.get(k).Load())
+				_, _ = fmt.Fprintf(w, "%s %d\n", f.name, f.get(k).Load()) // a client or a terminal that has gone has nobody to tell
 			} else {
-				fmt.Fprintf(w, "%s{%s=%q} %d\n", f.name, f.label, strings.ReplaceAll(k, `"`, ""), f.get(k).Load())
+				_, _ = fmt.Fprintf(w, "%s{%s=%q} %d\n", f.name, f.label, strings.ReplaceAll(k, `"`, ""), f.get(k).Load()) // a client or a terminal that has gone has nobody to tell
 			}
 		}
 	}

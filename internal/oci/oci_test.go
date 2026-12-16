@@ -109,7 +109,7 @@ func (r *rig) do(method, path, token string, body io.Reader, headers ...string) 
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }() // read side: a failed close loses nothing
 	b, _ := io.ReadAll(resp.Body)
 	return reply{resp.StatusCode, resp.Header, b}
 }
@@ -617,7 +617,7 @@ func TestRaces(t *testing.T) {
 		go func() { defer wg.Done(); ends[i] = r.do("PUT", loc+"?digest="+sum([]byte(whole)), r.admin, nil).code }()
 	}
 	wg.Wait()
-	if !(ends[0] == 201 || ends[1] == 201) || ends[0] != 201 && ends[0] != 404 || ends[1] != 201 && ends[1] != 404 {
+	if (ends[0] != 201 && ends[1] != 201) || ends[0] != 201 && ends[0] != 404 || ends[1] != 201 && ends[1] != 404 {
 		t.Fatalf("two ends of one upload: %v", ends)
 	}
 	got := want(t, r.do("GET", "/v2/img/app/blobs/"+sum([]byte(whole)), r.admin, nil), 200)

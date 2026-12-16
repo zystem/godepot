@@ -88,7 +88,7 @@ func TestCopyPacedEndsAStalledClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }() // read side: a failed close loses nothing
 	// The client reads nothing. The kernel takes some megabytes; then the writes block, and the deadline ends them.
 	select {
 	case err := <-done:
@@ -110,7 +110,7 @@ func TestCopyPacedKeepsAGoodClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }() // read side: a failed close loses nothing
 	n, err := io.Copy(io.Discard, resp.Body)
 	if err != nil || n != 16<<20 {
 		t.Fatalf("read %d, %v", n, err)

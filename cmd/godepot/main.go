@@ -80,16 +80,16 @@ const (
 
 func run(args []string, env func(string) string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprint(stderr, usage)
+		fprint(stderr, usage)
 		return exitUsage
 	}
 	cmd, args := args[0], args[1:]
 	switch cmd {
 	case "version", "-version", "--version":
-		fmt.Fprintln(stdout, "godepot", version)
+		fprintln(stdout, "godepot", version)
 		return 0
 	case "help", "-h", "--help":
-		fmt.Fprint(stdout, usage)
+		fprint(stdout, usage)
 		return 0
 	case "hash-password": // needs no setting and no database: it can be run anywhere
 		return hashPassword(args, stdin, stdout, stderr)
@@ -97,7 +97,7 @@ func run(args []string, env func(string) string, stdout, stderr io.Writer) int {
 		return sealBlobgateSecret(args, env, stdin, stdout, stderr)
 	case "serve", "validate", "migrate", "check", "reconcile", "verify", "new-account", "new-token", "set-password", "reseal", "reset-seal-key":
 	default:
-		fmt.Fprintf(stderr, "godepot: no command %q\n\n%s", cmd, usage)
+		fprintf(stderr, "godepot: no command %q\n\n%s", cmd, usage)
 		return exitUsage
 	}
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
@@ -126,44 +126,44 @@ func run(args []string, env func(string) string, stdout, stderr io.Writer) int {
 		args = fs.Args()[1:]
 	}
 	if *fix && cmd != "reconcile" {
-		fmt.Fprintln(stderr, "godepot: -fix is for reconcile")
+		fprintln(stderr, "godepot: -fix is for reconcile")
 		return exitUsage
 	}
 	if *yes && cmd != "reset-seal-key" {
-		fmt.Fprintln(stderr, "godepot: -yes is for reset-seal-key")
+		fprintln(stderr, "godepot: -yes is for reset-seal-key")
 		return exitUsage
 	}
 	if cmd == "reset-seal-key" && !*yes {
-		fmt.Fprintln(stderr, "godepot reset-seal-key: this removes every password kept in the database (they must be given again); stop the replicas and say -yes to do it")
+		fprintln(stderr, "godepot reset-seal-key: this removes every password kept in the database (they must be given again); stop the replicas and say -yes to do it")
 		return exitUsage
 	}
 	if (*to != "" || *dry) && cmd != "reseal" {
-		fmt.Fprintln(stderr, "godepot: -to and -dry-run are for reseal")
+		fprintln(stderr, "godepot: -to and -dry-run are for reseal")
 		return exitUsage
 	}
 	if *dry && *to == "" {
-		fmt.Fprintln(stderr, "godepot reseal: -dry-run goes with -to hsmgate-rows or -to local")
+		fprintln(stderr, "godepot reseal: -dry-run goes with -to hsmgate-rows or -to local")
 		return exitUsage
 	}
 	if cmd == "reseal" && *to != "" && *to != seal.ModeRows && *to != seal.ModeLocal {
-		fmt.Fprintf(stderr, "godepot reseal: -to is %s or %s\n", seal.ModeRows, seal.ModeLocal)
+		fprintf(stderr, "godepot reseal: -to is %s or %s\n", seal.ModeRows, seal.ModeLocal)
 		return exitUsage
 	}
 	if cmd == "reseal" && ((*to == "" && len(rest) != 1) || (*to != "" && len(rest) != 0)) {
-		fmt.Fprintf(stderr, "godepot: reseal takes the path of the new key file, or -to hsmgate-rows|local and no path\n\n%s", usage)
+		fprintf(stderr, "godepot: reseal takes the path of the new key file, or -to hsmgate-rows|local and no path\n\n%s", usage)
 		return exitUsage
 	}
 	if cmd != "new-account" && cmd != "new-token" && cmd != "set-password" && cmd != "reseal" && len(rest) > 0 {
-		fmt.Fprintf(stderr, "godepot: %s takes no arguments (it has %q)\n", cmd, rest[0])
+		fprintf(stderr, "godepot: %s takes no arguments (it has %q)\n", cmd, rest[0])
 		return exitUsage
 	}
 	if (cmd == "new-account" || cmd == "new-token" || cmd == "set-password") && len(rest) != 1 {
-		fmt.Fprintf(stderr, "godepot: %s takes the name of one account\n\n%s", cmd, usage)
+		fprintf(stderr, "godepot: %s takes the name of one account\n\n%s", cmd, usage)
 		return exitUsage
 	}
 	cfg, err := loadConfig(env)
 	if err != nil {
-		fmt.Fprintf(stderr, "godepot: the settings are not right:\n%s\n", indent(err.Error()))
+		fprintf(stderr, "godepot: the settings are not right:\n%s\n", indent(err.Error()))
 		return exitFailed
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -175,14 +175,14 @@ func run(args []string, env func(string) string, stdout, stderr io.Writer) int {
 		rerr = a.validate(ctx)
 	case "migrate":
 		if rerr = a.start(ctx, false); rerr == nil {
-			fmt.Fprintf(stdout, "the schema of the database is at version %d\n", meta.Version)
+			fprintf(stdout, "the schema of the database is at version %d\n", meta.Version)
 		}
 	case "check":
 		if rerr = a.openTenantSecret(ctx, true); rerr == nil {
 			rerr = a.store.Check(ctx)
 		}
 		if rerr == nil {
-			fmt.Fprintf(stdout, "ok: the store %q of tenant %q can be written, linked, read in ranges, listed and deleted\n", cfg.Store, cfg.Tenant)
+			fprintf(stdout, "ok: the store %q of tenant %q can be written, linked, read in ranges, listed and deleted\n", cfg.Store, cfg.Tenant)
 		}
 	case "reconcile":
 		if rerr = a.start(ctx, false); rerr == nil {
@@ -202,21 +202,21 @@ func run(args []string, env func(string) string, stdout, stderr io.Writer) int {
 			}
 			if rerr = a.auth.CreateAccount(ctx, rest[0], kind, *admin); rerr == nil {
 				a.audit.Record(ctx, audit.Event{Actor: "cli", Action: "account.create", Result: audit.OK, Detail: rest[0] + " " + kind})
-				fmt.Fprintf(stdout, "account %s (%s) made\n", rest[0], kind)
+				fprintf(stdout, "account %s (%s) made\n", rest[0], kind)
 			}
 		}
 	case "set-password":
 		// The password is read from the standard input, never from an argument (an argument is in the list of processes and in the history of a shell).
 		pw, perr := bufio.NewReader(stdin).ReadString('\n')
 		if perr != nil && pw == "" {
-			fmt.Fprintln(stderr, "godepot set-password: the password is the first line of the standard input")
+			fprintln(stderr, "godepot set-password: the password is the first line of the standard input")
 			return exitUsage
 		}
 		pw = strings.TrimRight(pw, "\r\n")
 		if rerr = a.start(ctx, false); rerr == nil {
 			if rerr = a.auth.SetPassword(ctx, rest[0], pw); rerr == nil {
 				a.audit.Record(ctx, audit.Event{Actor: "cli", Action: "password.set", Result: audit.OK, Detail: rest[0]})
-				fmt.Fprintf(stdout, "the password of %s is set\n", rest[0])
+				fprintf(stdout, "the password of %s is set\n", rest[0])
 			}
 		}
 	case "reseal":
@@ -237,7 +237,7 @@ func run(args []string, env func(string) string, stdout, stderr io.Writer) int {
 		}
 	}
 	if rerr != nil {
-		fmt.Fprintf(stderr, "godepot %s: %v\n", cmd, rerr)
+		fprintf(stderr, "godepot %s: %v\n", cmd, rerr)
 		return exitFailed
 	}
 	return 0
@@ -246,25 +246,25 @@ func run(args []string, env func(string) string, stdout, stderr io.Writer) int {
 // hashPassword prints the hash of the password on the first line of the standard input, for the users file. The password is never an argument.
 func hashPassword(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
-		fmt.Fprintln(stderr, "godepot hash-password takes no arguments: the password is the first line of the standard input")
+		fprintln(stderr, "godepot hash-password takes no arguments: the password is the first line of the standard input")
 		return exitUsage
 	}
 	pw, err := bufio.NewReader(stdin).ReadString('\n')
 	if err != nil && pw == "" {
-		fmt.Fprintln(stderr, "godepot hash-password: the password is the first line of the standard input")
+		fprintln(stderr, "godepot hash-password: the password is the first line of the standard input")
 		return exitUsage
 	}
 	pw = strings.TrimRight(pw, "\r\n")
 	if err := auth.CheckNewPassword(pw); err != nil {
-		fmt.Fprintf(stderr, "godepot hash-password: %v\n", err)
+		fprintf(stderr, "godepot hash-password: %v\n", err)
 		return exitFailed
 	}
 	h, err := auth.HashPassword(pw)
 	if err != nil {
-		fmt.Fprintf(stderr, "godepot hash-password: %v\n", err)
+		fprintf(stderr, "godepot hash-password: %v\n", err)
 		return exitFailed
 	}
-	fmt.Fprintln(stdout, h)
+	fprintln(stdout, h)
 	return 0
 }
 
@@ -481,12 +481,12 @@ func (a *app) awaitSealKey(ctx context.Context) error {
 	}
 }
 
-func healthz(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, "ok") }
+func healthz(w http.ResponseWriter, _ *http.Request) { fprintln(w, "ok") }
 
 func notReady(w http.ResponseWriter, check string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusServiceUnavailable)
-	fmt.Fprintf(w, `{"checks":{%q:"fail"},"status":"not ready"}`, check)
+	fprintf(w, `{"checks":{%q:"fail"},"status":"not ready"}`, check)
 }
 
 // openSealKey takes the key of the file for the database, or makes it for a database that has none.
@@ -536,7 +536,7 @@ func (a *app) reseal(ctx context.Context, newFile string) error {
 		return err
 	}
 	a.audit.Record(ctx, audit.Event{Actor: "cli", Action: "seal.reseal", Result: audit.OK, Detail: fmt.Sprintf("%d secrets", n)})
-	fmt.Fprintf(a.out, "%d secrets are sealed with the key of %s: give every replica that file as GODEPOT_SEAL_KEY_FILE and restart it\n", n, newFile)
+	fprintf(a.out, "%d secrets are sealed with the key of %s: give every replica that file as GODEPOT_SEAL_KEY_FILE and restart it\n", n, newFile)
 	return nil
 }
 
@@ -547,11 +547,11 @@ func (a *app) resetSealKey(ctx context.Context) error {
 		return err
 	}
 	a.audit.Record(ctx, audit.Event{Actor: "cli", Action: "seal.reset", Result: audit.OK, Detail: strings.Join(names, " ")})
-	fmt.Fprintf(a.out, "the seal key of the database is reset; passwords removed: %d\n", len(names))
+	fprintf(a.out, "the seal key of the database is reset; passwords removed: %d\n", len(names))
 	for _, n := range names {
-		fmt.Fprintf(a.out, "  give again: %s\n", n)
+		fprintf(a.out, "  give again: %s\n", n)
 	}
-	fmt.Fprintln(a.out, "the next serve takes the key of GODEPOT_SEAL_KEY_FILE, and makes one when the file is not there")
+	fprintln(a.out, "the next serve takes the key of GODEPOT_SEAL_KEY_FILE, and makes one when the file is not there")
 	return nil
 }
 
@@ -594,23 +594,23 @@ func (a *app) newToken(ctx context.Context, account string, life time.Duration, 
 		return err
 	}
 	a.audit.Record(ctx, audit.Event{Actor: "cli", Action: "token.create", Result: audit.OK, Detail: info.ID + " for " + account})
-	fmt.Fprintf(a.errOut, "token %s for %s, valid until %s. This is the only time it is shown; it is not kept.\n", info.ID, account, time.Unix(info.Expires, 0).UTC().Format(time.RFC3339))
-	fmt.Fprintln(a.out, tok)
+	fprintf(a.errOut, "token %s for %s, valid until %s. This is the only time it is shown; it is not kept.\n", info.ID, account, time.Unix(info.Expires, 0).UTC().Format(time.RFC3339))
+	fprintln(a.out, tok)
 	return nil
 }
 
 func (a *app) validate(ctx context.Context) error {
-	fmt.Fprintln(a.out, "settings: ok")
+	fprintln(a.out, "settings: ok")
 	if err := a.openCertificate(); err != nil {
 		return err
 	}
 	if a.cert != nil {
-		fmt.Fprintf(a.out, "tls: ok (the certificate ends %s)\n", a.cert.ends())
+		fprintf(a.out, "tls: ok (the certificate ends %s)\n", a.cert.ends())
 	}
 	if _, err := a.db.Query(ctx, meta.S("SELECT 1")); err != nil {
 		return fmt.Errorf("the database does not answer: %w", err)
 	}
-	fmt.Fprintln(a.out, "database: ok")
+	fprintln(a.out, "database: ok")
 	if a.cfg.UsersFile != "" {
 		u, _, err := a.readUsers()
 		if err != nil {
@@ -619,18 +619,18 @@ func (a *app) validate(ctx context.Context) error {
 		if taken, err := a.auth.TakenByOthers(ctx, kinds(u)); err == nil && len(taken) > 0 { // a database with no tables yet has no account
 			return fmt.Errorf("%s: %w: %v", a.cfg.UsersFile, auth.ErrTaken, taken)
 		}
-		fmt.Fprintf(a.out, "users file: ok (%d accounts, %d groups)\n", len(u.Users), len(u.Groups))
+		fprintf(a.out, "users file: ok (%d accounts, %d groups)\n", len(u.Users), len(u.Groups))
 	}
 	if set, _, err := a.srv.Config.Load(ctx); err != nil {
 		// a database that was never migrated has no table of them yet
 		if rows, qerr := a.db.Query(ctx, meta.S(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'config'`)); qerr != nil || len(rows) > 0 {
 			return fmt.Errorf("the settings: %w", err)
 		}
-		fmt.Fprintln(a.out, "settings of the database: none yet (migrate or serve makes the tables)")
+		fprintln(a.out, "settings of the database: none yet (migrate or serve makes the tables)")
 	} else if err := set.Check(); err != nil {
 		return fmt.Errorf("the settings: %w", err)
 	} else {
-		fmt.Fprintf(a.out, "settings of the database: ok (%d repositories, %d rights)\n", len(set.Repositories), len(set.Grants))
+		fprintf(a.out, "settings of the database: ok (%d repositories, %d rights)\n", len(set.Repositories), len(set.Grants))
 	}
 	if a.cfg.SealMode == seal.ModeRows {
 		h, err := a.hsmgate()
@@ -641,7 +641,7 @@ func (a *app) validate(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("the seal mode %s: %w", seal.ModeRows, err)
 		}
-		fmt.Fprintln(a.out, "seal: "+state)
+		fprintln(a.out, "seal: "+state)
 	} else {
 		if a.cfg.SealKeyFile == "" {
 			return errNoSealKey
@@ -650,18 +650,18 @@ func (a *app) validate(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("the seal key: %w", err)
 		}
-		fmt.Fprintln(a.out, "seal key: "+state)
+		fprintln(a.out, "seal key: "+state)
 	}
 	if a.cfg.SecretSealed != "" {
 		if err := a.openTenantSecret(ctx, false); err != nil {
 			return err
 		}
-		fmt.Fprintln(a.out, "blobgate secret: sealed by hsmgate, and opened")
+		fprintln(a.out, "blobgate secret: sealed by hsmgate, and opened")
 	}
 	if err := a.store.Check(ctx); err != nil {
 		return fmt.Errorf("the store cannot be used: %w", err)
 	}
-	fmt.Fprintln(a.out, "store: ok")
+	fprintln(a.out, "store: ok")
 	return nil
 }
 
@@ -671,44 +671,44 @@ func (a *app) validate(ctx context.Context) error {
 func (a *app) verify(ctx context.Context) int {
 	rep, err := a.layer.Reconcile(ctx, true)
 	if err != nil {
-		fmt.Fprintf(a.errOut, "godepot verify: %v\n", err)
+		fprintf(a.errOut, "godepot verify: %v\n", err)
 		return exitFailed
 	}
-	fmt.Fprintf(a.out, "checked %d live blobs\n", rep.Checked)
+	fprintf(a.out, "checked %d live blobs\n", rep.Checked)
 	if rep.Strays > 0 {
-		fmt.Fprintf(a.out, "%d keys in the store that nothing names (not a failure: `godepot reconcile -fix` removes them once they are older than the grace time)\n", rep.Strays)
+		fprintf(a.out, "%d keys in the store that nothing names (not a failure: `godepot reconcile -fix` removes them once they are older than the grace time)\n", rep.Strays)
 	}
 	if len(rep.Missing) > 0 {
 		a.printMissing(rep.Missing)
 		return exitMissing
 	}
-	fmt.Fprintln(a.out, "every live blob has its bytes in the store")
+	fprintln(a.out, "every live blob has its bytes in the store")
 	return 0
 }
 
 // printMissing lists the first digests whose bytes are gone.
 func (a *app) printMissing(missing []string) {
-	fmt.Fprintf(a.out, "MISSING: %d live blobs have no bytes in the store (data is lost; restore the store). The first:\n", len(missing))
+	fprintf(a.out, "MISSING: %d live blobs have no bytes in the store (data is lost; restore the store). The first:\n", len(missing))
 	for i, d := range missing {
 		if i == 20 {
-			fmt.Fprintf(a.out, "  ... and %d more\n", len(missing)-20)
+			fprintf(a.out, "  ... and %d more\n", len(missing)-20)
 			break
 		}
-		fmt.Fprintf(a.out, "  %s\n", d)
+		fprintf(a.out, "  %s\n", d)
 	}
 }
 
 func (a *app) reconcile(ctx context.Context, dry bool) int {
 	rep, err := a.layer.Reconcile(ctx, dry)
 	if err != nil {
-		fmt.Fprintf(a.errOut, "godepot reconcile: %v\n", err)
+		fprintf(a.errOut, "godepot reconcile: %v\n", err)
 		return exitFailed
 	}
 	mode := "removed"
 	if dry {
 		mode = "would remove (dry: nothing was changed, use -fix)"
 	}
-	fmt.Fprintf(a.out, "checked %d live blobs\n%s %d keys that nothing names\n", rep.Checked, mode, rep.Strays)
+	fprintf(a.out, "checked %d live blobs\n%s %d keys that nothing names\n", rep.Checked, mode, rep.Strays)
 	if len(rep.Missing) > 0 {
 		a.printMissing(rep.Missing)
 		return exitMissing
@@ -761,7 +761,7 @@ func (a *app) serve(ctx context.Context) error {
 			notReady(w, "database")
 			return
 		}
-		fmt.Fprint(w, `{"checks":{"database":"ok"},"status":"ready"}`)
+		fprint(w, `{"checks":{"database":"ok"},"status":"ready"}`)
 	})
 	door := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if server.Handles(r.URL.Path) { // before the mux, which would send a path with "//" in it to another address
@@ -943,3 +943,9 @@ func (a *app) pass(ctx context.Context) {
 		}
 	}
 }
+
+// fprintf, fprintln and fprint write to the standard output or error of a command, or to the writer a test gives it. A write that fails there (a closed pipe, a terminal that has gone) has nobody
+// to be told, so the error is dropped here, in one place, and not at each of the lines that print.
+func fprintf(w io.Writer, format string, a ...any) { _, _ = fmt.Fprintf(w, format, a...) }
+func fprintln(w io.Writer, a ...any)               { _, _ = fmt.Fprintln(w, a...) }
+func fprint(w io.Writer, a ...any)                 { _, _ = fmt.Fprint(w, a...) }

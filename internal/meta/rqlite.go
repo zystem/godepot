@@ -89,7 +89,7 @@ func (c *Rqlite) once(ctx context.Context, url string, body []byte) (answer, err
 	if err != nil {
 		return answer{}, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }() // read side: a failed close loses nothing
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 	if err != nil {
 		return answer{}, err

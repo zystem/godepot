@@ -50,11 +50,11 @@ func (g *goUp) handler() http.HandlerFunc {
 		}
 		p := strings.TrimPrefix(r.URL.Path, "/")
 		for mod, vs := range g.list {
-			switch {
-			case p == mod+"/@v/list":
+			switch p {
+			case mod + "/@v/list":
 				_, _ = w.Write([]byte(strings.Join(vs, "\n") + "\n"))
 				return
-			case p == mod+"/@latest":
+			case mod + "/@latest":
 				_, _ = w.Write([]byte(`{"Version":"` + vs[len(vs)-1] + `","Time":"2026-01-01T00:00:00Z"}`))
 				return
 			}

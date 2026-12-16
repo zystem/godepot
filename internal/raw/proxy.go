@@ -277,7 +277,7 @@ func (h *Raw) proxyHead(w http.ResponseWriter, r *http.Request, q format.Request
 		h.upstreamError(w, r, q, nil, err)
 		return
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }() // read side: a failed close loses nothing
 	if resp.StatusCode != http.StatusOK {
 		if upstream.Missing(resp.StatusCode) {
 			cl.Miss(r.Context(), "raw:"+q.Path)
@@ -367,7 +367,7 @@ func (h *Raw) fetch(w http.ResponseWriter, r *http.Request, q format.Request, cl
 		h.upstreamError(w, r, q, old, err)
 		return err, false
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }() // read side: a failed close loses nothing
 	switch resp.StatusCode {
 	case http.StatusNotModified:
 		h.touch(ctx, old)

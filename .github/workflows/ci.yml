@@ -46,12 +46,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0 # golangci-lint reads the history: .golangci.yml names the commit before which gocyclo is not asked (docs/gocyclo-debt.md)
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       # staticcheck with all its checks, and gosec with all its rules: an error that is ignored on purpose is written `_ =` with its reason
       - run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 -checks all ./...
       - run: go run github.com/securego/gosec/v2/cmd/gosec@v2.29.0 -quiet -exclude-generated ./...
+      # golangci-lint (.golangci.yml): the Go Report Card, which this replaces, has been shut down; a finding is mended, never switched off
+      - run: go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 run ./...
 
   reproducible:
     runs-on: ubuntu-24.04

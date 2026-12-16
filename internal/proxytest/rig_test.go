@@ -178,7 +178,7 @@ func (r *rig) do(method, path string, body io.Reader, headers ...string) reply {
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }() // read side: a failed close loses nothing
 	b, rerr := io.ReadAll(resp.Body)
 	return reply{resp.StatusCode, resp.Header, b, rerr}
 }

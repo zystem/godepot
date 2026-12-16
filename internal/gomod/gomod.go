@@ -242,7 +242,7 @@ func checkZip(ctx context.Context, l *blob.Layer, digest string, size int64, mod
 	if err != nil {
 		return nil, errors.New("the go.mod cannot be read")
 	}
-	defer rc.Close()
+	defer func() { _ = rc.Close() }() // read side: a failed close loses nothing
 	b, err := io.ReadAll(io.LimitReader(rc, maxGoMod+1))
 	if err != nil || len(b) > maxGoMod {
 		return nil, errors.New("the go.mod cannot be read")
@@ -361,7 +361,7 @@ func (g *Go) publish(w http.ResponseWriter, r *http.Request, q format.Request, t
 			return
 		}
 		qq := &quiet{h: http.Header{}, code: 200}
-		g.Raw.Commit(qq, ctx, q, base+f.ext, in, f.ct, "{}")
+		g.Commit(qq, ctx, q, base+f.ext, in, f.ct, "{}")
 		if qq.code >= 500 {
 			_ = g.Blobs.Abandon(ctx, up)
 			g.unavailable(w)
@@ -369,7 +369,7 @@ func (g *Go) publish(w http.ResponseWriter, r *http.Request, q format.Request, t
 		}
 		// 409: an earlier publish of this version that did not end left its .mod or .info; the zip decides.
 	}
-	g.Raw.Commit(w, ctx, q, q.Path, up, "application/zip", "{}")
+	g.Commit(w, ctx, q, q.Path, up, "application/zip", "{}")
 }
 
 // unpublish removes a version: DELETE <module>/@v/<version>.zip removes the zip, the .mod and the .info.
