@@ -53,6 +53,42 @@ async function guarded(fn) {
 }
 
 const views = {
+  // What the token may read: the repositories, and the files of one. Any account may open it; the admin pages are the others.
+  async browse(extra, repo) {
+    if (!repo) {
+      const list = (await api("GET", "browse")).repositories;
+      const link = r => el("a", { href: "#browse/" + encodeURIComponent(r.name) }, r.name);
+      shown("Browse", list.length ? el("table", {},
+        el("thead", {}, el("tr", {}, ["name", "format", "kind", "members"].map(c => el("th", {}, c)))),
+        el("tbody", {}, list.map(r => el("tr", {}, el("td", {}, link(r)), el("td", {}, r.format), el("td", {}, r.kind), el("td", {}, (r.members || []).join(", ")))))) : el("p", { class: "note" }, "Nothing here: this token may not read any repository at its root."));
+      return;
+    }
+    const prefix = el("input", { name: "prefix", value: extra && extra.prefix || "", autocomplete: "off" });
+    const body = el("tbody", {});
+    const more = el("button", { hidden: true }, "More");
+    const note = el("p", { class: "note" });
+    let next = "", shownRows = 0;
+    const load = async reset => {
+      if (reset) { body.replaceChildren(); next = ""; shownRows = 0; }
+      const q = new URLSearchParams({ limit: "100" });
+      if (prefix.value) q.set("prefix", prefix.value);
+      if (next) q.set("after", next);
+      const r = await api("GET", "browse/" + encodeURIComponent(repo) + "?" + q);
+      for (const f of r.files) {
+        body.append(el("tr", {}, ["path", "size", "digest", "component", "version", "created_by", "created_at"].map(c => el("td", { title: c === "digest" ? f[c] : null }, c === "digest" ? String(f[c]).slice(0, 12) : cell(c, f[c])))));
+        shownRows++;
+      }
+      next = r.next || "";
+      more.hidden = !next;
+      note.textContent = shownRows === 0 && !next ? "No files." : shownRows + (shownRows === 1 ? " file shown" : " files shown") + (next ? ", more follow." : ".");
+    };
+    more.addEventListener("click", () => guarded(() => load(false)));
+    const form = el("form", { on: { submit: ev => { ev.preventDefault(); guarded(() => load(true)); } } }, el("label", {}, "path begins with", prefix), el("button", { class: "primary" }, "Show"));
+    shown(repo, el("p", {}, el("a", { href: "#browse" }, "all repositories")), form,
+      el("table", {}, el("thead", {}, el("tr", {}, ["path", "size", "digest", "component", "version", "created_by", "created_at"].map(c => el("th", {}, c)))), body), note, more);
+    await load(true);
+  },
+
   async accounts() {
     const kind = el("select", { name: "kind" }, el("option", { value: "user" }, "user"), el("option", { value: "robot" }, "robot"));
     const name = el("input", { name: "name", required: true, autocomplete: "off" });
@@ -109,18 +145,19 @@ const views = {
   },
 };
 const adminViews = ["accounts", "tokens", "repositories", "audit", "trash"];
+let mayAdmin = false;
 
 async function route(extra) {
-  const view = (location.hash.slice(1) || "accounts");
+  const [view, arg] = (location.hash.slice(1) || (mayAdmin ? "accounts" : "browse")).split("/", 2);
   for (const a of nav.querySelectorAll("a")) a.toggleAttribute("aria-current", a.dataset.view === view);
-  if (!views[view]) { shown("Not found", el("p", {}, "No such page.")); return; }
+  if (!views[view] || (adminViews.includes(view) && !mayAdmin)) { shown("Not found", el("p", {}, "No such page.")); return; }
   try {
-    await views[view](extra);
+    await views[view](extra, arg ? decodeURIComponent(arg) : "");
   } catch (e) { if (token) main.append(problem(e)); }
 }
 
 function signOut() {
-  token = null; me = null;
+  token = null; me = null; mayAdmin = false;
   nav.hidden = true; document.getElementById("logout").hidden = true; document.getElementById("who").textContent = "";
   loginPage();
 }
@@ -128,13 +165,9 @@ function signOut() {
 function enter() {
   document.getElementById("who").textContent = me.account + (me.admin ? " (admin)" : "");
   document.getElementById("logout").hidden = false;
-  nav.replaceChildren(...adminViews.map(v => el("a", { "data-view": v, href: "#" + v }, v[0].toUpperCase() + v.slice(1))));
-  const mayAdmin = me.admin && (me.scope || []).some(g => (g.actions || []).includes("admin") && (g.repositories || []).includes("*"));
-  nav.hidden = !mayAdmin;
-  if (!mayAdmin) {
-    shown("Signed in", el("p", {}, "These pages are for an admin, with a token that has the action admin on every repository. A password never gives that action: make the token with ", el("code", {}, "godepot new-token"), " and use it here (docs/web.md)."));
-    return;
-  }
+  mayAdmin = me.admin && (me.scope || []).some(g => (g.actions || []).includes("admin") && (g.repositories || []).includes("*"));
+  nav.replaceChildren(...["browse", ...(mayAdmin ? adminViews : [])].map(v => el("a", { "data-view": v, href: "#" + v }, v[0].toUpperCase() + v.slice(1))));
+  nav.hidden = false;
   shown("Loading");
   route();
 }
@@ -168,5 +201,5 @@ function loginPage(msg) {
 }
 
 document.getElementById("logout").addEventListener("click", signOut);
-window.addEventListener("hashchange", () => { if (token && !nav.hidden) route(); });
+window.addEventListener("hashchange", () => { if (token) route(); });
 loginPage();
