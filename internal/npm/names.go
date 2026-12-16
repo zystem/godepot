@@ -24,6 +24,16 @@ var (
 	tagRE   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 )
 
+// hasDirectoryPart: the pattern for old names lets a name begin with a dot, but ".", ".." (and a scope "@." or "@..") are directories, not names.
+func hasDirectoryPart(n string) bool {
+	for _, e := range strings.Split(n, "/") {
+		if e == "." || e == ".." || e == "@." || e == "@.." {
+			return true
+		}
+	}
+	return false
+}
+
 // validName says whether the name is a package name: "name" or "@scope/name". strict is for a name to publish (lower case); otherwise old names are read.
 func validName(n string, strict bool) bool {
 	if n == "" || len(n) > maxName || n == "node_modules" || n == "favicon.ico" {
@@ -33,10 +43,8 @@ func validName(n string, strict bool) bool {
 	if strict {
 		re = newPart
 	}
-	for _, e := range strings.Split(n, "/") {
-		if e == "." || e == ".." || e == "@." || e == "@.." { // the pattern lets a name begin with a dot; these two are directories, not names
-			return false
-		}
+	if hasDirectoryPart(n) {
+		return false
 	}
 	scope, name, scoped := strings.Cut(n, "/")
 	if !scoped {
