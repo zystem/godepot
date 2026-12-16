@@ -9,6 +9,8 @@ All notable changes. The form is that of [Keep a Changelog](https://keepachangel
 
 * **Browse in the web pages** (the next part of O8): `GET /api/v1/browse` lists the repositories a token may read, and `GET /api/v1/browse/<repository>` lists the files of a repository of the format `raw`, `go`, `pypi`, `npm` or `maven` (`?prefix=`, `?after=`, `?limit=`), only what the token may read, with paging. The pages have a Browse page that any account may open; the admin pages still need an admin token. Nothing is stored differently. The format `oci` and groups are not listed yet ([docs/api.md](docs/api.md), [docs/web.md](docs/web.md)).
 
+* **Supply-chain checks**: the workflow `govulncheck` (on every pull request, every push to `main` and every day), the workflow `scorecard` (OpenSSF Scorecard, weekly and on a push to `main`; the result goes to code scanning), and in the release workflow `tools/release/verify.py` (the provenance of the image, the chart and the archives is verified before the release is made) and a release asset `godepot_X.Y.Z.intoto.jsonl` ([docs/verifying-releases.md](docs/verifying-releases.md): SLSA Build L2, not L3).
+
 ### Fixed
 * **npm took `.` and `..` for the names of packages** (and `@.` and `@..` for scopes). They are refused now (found by the fuzz target).
 

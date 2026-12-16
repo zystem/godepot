@@ -116,11 +116,26 @@ jobs:
             cosign sign-blob --yes --bundle "$f.sigstore.json" "$f"
           done
       - name: provenance of the files
+        id: files
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             dist/*.tar.gz
             dist/godepot-*.tgz
+      - name: the provenance bundle, as a release asset (godepot_VER.intoto.jsonl)
+        env:
+          VER: ${{ steps.v.outputs.ver }}
+          BUNDLE: ${{ steps.files.outputs.bundle-path }}
+        run: python3 -I tools/release/bundle.py "$VER" "$BUNDLE" dist
+      # what a user does, done here before anything is published as a release: a failure stops the release
+      - name: verify the provenance of the image, the chart and the files
+        env:
+          TAG: ${{ steps.v.outputs.tag }}
+          OWNER: ${{ steps.v.outputs.owner }}
+          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+          CHART_DIGEST: ${{ steps.chart.outputs.digest }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I tools/release/verify.py "$GITHUB_REPOSITORY" "$TAG" "oci://ghcr.io/${OWNER}/godepot@${IMAGE_DIGEST}" "oci://ghcr.io/${OWNER}/charts/godepot@${CHART_DIGEST}" dist/godepot_*_linux_amd64.tar.gz dist/godepot_*_linux_arm64.tar.gz dist/godepot-*.tgz
       - name: the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -138,4 +153,4 @@ jobs:
             echo "Signatures, provenance and how to check them: https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/docs/verifying-releases.md"
           } > "$RUNNER_TEMP/release.md"
           flags=(); [ "$PRE" = true ] && flags+=(--prerelease)
-          gh release create "$TAG" dist/*.tar.gz dist/godepot-*.tgz dist/checksums.txt dist/godepot.spdx.json dist/*.sigstore.json --title "godepot $VER" --notes-file "$RUNNER_TEMP/release.md" "${flags[@]}" --verify-tag
+          gh release create "$TAG" dist/*.tar.gz dist/godepot-*.tgz dist/checksums.txt dist/godepot.spdx.json dist/*.sigstore.json dist/*.intoto.jsonl --title "godepot $VER" --notes-file "$RUNNER_TEMP/release.md" "${flags[@]}" --verify-tag

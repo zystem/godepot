@@ -96,6 +96,18 @@ helm pull oci://ghcr.io/zystem/charts/godepot --version X.Y.Z
 
 The same words as for the image are printed. Run on 2026-12-14 against 0.10.0, the first release with a chart: every command printed what the image's did (see the record below). The chart from the registry was also installed in a cluster, `--dry-run=server` first, and served a write and a read ([install-kubernetes.md](install-kubernetes.md), 2026-12-14).
 
+## The provenance bundle and the SLSA level
+
+From the release after 0.11.1, the release has one more asset, `godepot_X.Y.Z.intoto.jsonl`: the signed provenance of the archives and the chart file, as JSON lines (the same attestations that `gh attestation verify` finds on GitHub, kept next to the files). Check a file against it with no network call to GitHub's attestation store:
+
+```bash
+gh attestation verify godepot_X.Y.Z_linux_amd64.tar.gz -R zystem/godepot --bundle godepot_X.Y.Z.intoto.jsonl
+```
+
+The release workflow does the same checks **before it makes the release**: `tools/release/verify.py` runs `gh attestation verify` for the image, the chart and both archives, asking for the signer workflow `zystem/godepot/.github/workflows/release.yml` and the ref of the tag. A subject that cannot be verified stops the release.
+
+**The level is SLSA Build L2**: the build runs on GitHub's own runner and the provenance is signed by GitHub's attestation service, so a user can tell which workflow of which repository, and which commit, made a file. It is **not claimed to be L3**: the steps of the workflow are the project's own and are not in a reusable workflow that they cannot change. **Not run:** this section describes the workflow as written; it has not run for a tag yet, and `tools/release/check.py` tests the scripts with a stand-in for `gh`. The first release that carries it will be recorded below.
+
 ## The tag
 
 The tags are annotated and **not signed**.

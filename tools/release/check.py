@@ -17,6 +17,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import notes  # noqa: E402
+import bundle  # noqa: E402
+import verify  # noqa: E402
 
 CHANGELOG = "# Changes\n\n## [Unreleased]\n\nnothing\n\n## [1.2.3] - 2026-01-01\n\nSee [the page](docs/x.md#a) and [the readme](README.md#b) and [out](https://example.org/docs/y).\n\n- one\n\n## [1.2.2]\n\nold\n"
 
@@ -65,6 +67,55 @@ def test_package_is_repeatable() -> None:
             for m in members:
                 assert (m.uid, m.gid, m.mtime) == (0, 0, at), (m.name, m.uid, m.gid, m.mtime)
             assert [m.mode for m in members] == [0o644, 0o755]
+
+
+class _Done:
+    def __init__(self, code: int):
+        self.returncode, self.stdout = code, "text"
+
+
+def test_verify_asks_for_the_workflow_and_the_tag() -> None:
+    seen = []
+
+    def run(argv, **_):
+        seen.append(argv)
+        return _Done(0)
+
+    assert verify.verify("o/r", "v1.2.3", "dist/x.tar.gz", run=run, sleep=lambda _: None)
+    assert seen == [["gh", "attestation", "verify", "dist/x.tar.gz", "-R", "o/r", "--signer-workflow", "o/r/.github/workflows/release.yml", "--source-ref", "refs/tags/v1.2.3"]], seen
+
+
+def test_verify_tries_again_and_then_fails() -> None:
+    calls = []
+
+    def run(argv, **_):
+        calls.append(1)
+        return _Done(1 if len(calls) < 3 else 0)
+
+    assert verify.verify("o/r", "v1", "x", run=run, sleep=lambda _: None) and len(calls) == 3
+    calls.clear()
+    assert not verify.verify("o/r", "v1", "x", run=lambda argv, **_: (calls.append(1), _Done(1))[1], sleep=lambda _: None) and len(calls) == verify.TRIES
+
+
+def test_verify_checks_its_arguments() -> None:
+    for argv in (["verify.py"], ["verify.py", "o/r", "v1"], ["verify.py", "--x/r", "v1", "f"], ["verify.py", "o/r", "main", "f"]):
+        assert verify.main(argv) == 2, argv
+
+
+def test_bundle_is_copied_as_an_asset_and_checked() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        src, dist = Path(tmp) / "b.jsonl", Path(tmp) / "dist"
+        src.write_text('{"a": 1}\n{"b": 2}\n')
+        assert bundle.main(["bundle.py", "1.2.3", str(src), str(dist)]) == 0
+        assert (dist / "godepot_1.2.3.intoto.jsonl").read_text() == src.read_text()
+        for bad in ("", "\n", "[1]\n", "not json\n"):
+            src.write_text(bad)
+            try:
+                rc = bundle.main(["bundle.py", "1.2.3", str(src), str(dist)])
+            except ValueError:  # json.JSONDecodeError: the file is not JSON lines
+                rc = 1
+            assert rc == 1, repr(bad)
+        assert bundle.main(["bundle.py", "x", str(src), str(dist)]) == 2
 
 
 def main(argv: list[str]) -> int:
