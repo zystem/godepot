@@ -11,6 +11,8 @@ import os
 import re
 import subprocess
 import sys
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -19,10 +21,27 @@ ASSET = "hsmgate-linux-amd64"
 ISSUER = "https://token.actions.githubusercontent.com"
 
 
-def download(url: str, dest: Path) -> None:
-    with urllib.request.urlopen(url, timeout=120) as r, open(dest, "wb") as f:  # https, GitHub's own release host
-        while chunk := r.read(1 << 20):
-            f.write(chunk)
+TRIES, PAUSE = 4, 10.0  # a network that fails once is no reason to fail the whole test job; a signature that fails is (cosign below has no retry)
+
+
+def download(url: str, dest: Path, opener=urllib.request.urlopen, sleep=time.sleep) -> None:
+    """Gets the file. A timeout, a lost connection or a 5xx is tried again (TRIES times, PAUSE seconds apart) and each failure is printed; any other answer (a 404 above all) fails at once."""
+    for n in range(1, TRIES + 1):
+        try:
+            with opener(url, timeout=120) as r, open(dest, "wb") as f:  # https, GitHub's own release host
+                while chunk := r.read(1 << 20):
+                    f.write(chunk)
+            return
+        except urllib.error.HTTPError as e:
+            if e.code < 500 or n == TRIES:
+                raise
+            reason = f"HTTP {e.code}"
+        except (urllib.error.URLError, OSError, TimeoutError) as e:
+            if n == TRIES:
+                raise
+            reason = repr(e)
+        print(f"fetch-hsmgate: {url}: {reason}; try {n} of {TRIES}, again in {PAUSE:.0f} s", file=sys.stderr, flush=True)
+        sleep(PAUSE)
 
 
 def main(argv: list[str]) -> int:
