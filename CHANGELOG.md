@@ -4,6 +4,9 @@ All notable changes. The form is that of [Keep a Changelog](https://keepachangel
 
 ## [Unreleased]
 
+### Added
+* **Browse in the web pages** (the next part of O8): `GET /api/v1/browse` lists the repositories a token may read, and `GET /api/v1/browse/<repository>` lists the files of a repository of the format `raw`, `go`, `pypi`, `npm` or `maven` (`?prefix=`, `?after=`, `?limit=`), only what the token may read, with paging. The pages have a Browse page that any account may open; the admin pages still need an admin token. Nothing is stored differently. The format `oci` and groups are not listed yet ([docs/api.md](docs/api.md), [docs/web.md](docs/web.md)).
+
 ## [0.11.1] - 2026-12-14
 
 A fix in the chart (the Pods ignore the service links of Kubernetes), and the test stand and the scripts of the real clients in Python. The program is the same as 0.11.0 but for its tests.

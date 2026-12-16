@@ -2,7 +2,7 @@
 
 Reference. What the pages at `/ui/` show and do, how they sign in, and what protects them. They are one HTML file, one script and one style sheet, compiled into the program (`internal/server/ui`); they use only the API of [api.md](api.md) and keep nothing of their own.
 
-Built so far (the first part of O8 in [spec.md](spec.md)): the **admin pages**. **Not built:** browsing repositories and components, search, the lines to set up a client, and forms to change the settings; each of those needs calls that the API does not have yet.
+Built so far (O8 in [spec.md](spec.md)): the **admin pages**, and **Browse**, which any account may open. **Not built:** the files of the format `oci` (its images and tags), the page of one component, search, the lines to set up a client, and forms to change the settings; each of those needs calls that the API does not have yet.
 
 ## Open them
 
@@ -13,11 +13,13 @@ Built so far (the first part of O8 in [spec.md](spec.md)): the **admin pages**. 
 | an account and its password | a token of 1 hour with what the account's grants allow, made by `POST /api/v1/login`. **A password never gives the action `admin`** ([access.md](access.md)), so for an admin this signs in and says that an admin token is needed |
 | a token | used as it is. The admin pages need a token of an admin account with the action `admin` on every repository (`godepot new-token root -life 1h -repositories '*' -actions admin`, [api.md](api.md)) |
 
-Without such a token the pages show nothing but this message. Sign out clears the token.
+Any valid token opens **Browse**; the admin pages (below) show only for an admin token, and are `Not found` for another. Sign out clears the token.
 
 ## The pages
 
-All five are for an admin and read and write through the calls named here.
+**Browse** (`#browse`, for any token) shows `GET /api/v1/browse`: the repositories the token may read at their root, each a link to `#browse/<name>`, which shows `GET /api/v1/browse/<name>`: the files with their size, digest (the first 12 characters, the whole one when the pointer rests on it), component, version, who made them and when, 100 at a time with a button **More**, and a field "path begins with". It changes nothing. It lists the files of `raw`, `go`, `pypi`, `npm` and `maven` repositories; for a group, and for `oci`, the API says so and the page shows its words.
+
+The other five are for an admin and read and write through the calls named here.
 
 | Page (`#name`) | Shows | Does |
 |---|---|---|
@@ -44,5 +46,7 @@ Over plain HTTP the token crosses the network in the clear, as it does for any c
 ## What was run
 
 2026-12-10, on `main` plus this change, with Chromium's engine in the Claude desktop app's browser pane, against a godepot on a three-node rqlite cluster and blobgate 0.17.0: sign in with a password (an account of an admin: the message that an admin token is needed; the one `403` of the browser console came from this, in a first version that asked for the scope itself); sign in with an admin token; make an account, disable it; make a token (its secret shown once), revoke it; the repositories (none: "Nothing here"), audit and trash pages. No policy violation was logged in the console. `TestWebPages` (`internal/server`) checks the headers of every file, that the page and the script have no inline script or style, no `innerHTML`, no cookie, no web storage, the `404` and `405` answers, and that a request with a cookie and no header is `401` and changes nothing.
+
+**Run 2026-12-15** (Browse; Chromium's engine in the browser pane, godepot with three rqlite nodes and blobgate 0.19.3, 131 files in a `raw` repository and an empty `maven` one): a token of an account that may read only `files`: Browse listed `files` only, no admin page in the menu, `#accounts` said `Not found`; the page showed 100 files and **More** brought the other 31 (131 in all, the button gone); the prefix `readme` showed the one file; an admin token still landed on Accounts, with Browse first in the menu and both repositories in it. No error in the console. `TestBrowseShowsWhatTheTokenMayRead` (`internal/server`) does the API: the lists by token, the prefix and the pages (`next`), a token limited to some paths, the same `404` for a repository that is not there and one that may not be seen, `401`, `400` and `405`.
 
 **Not run:** a phone or a narrow window beyond the pane's width; a browser other than Chromium; the pages over HTTPS; many thousands of accounts or tokens (the lists are not paged, except the audit log's 100 rows); the pages for an account that is not an admin beyond the message.
