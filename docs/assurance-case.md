@@ -46,4 +46,4 @@ The tests with the race detector and 80 % or more statement coverage, `staticche
 
 ## 6. What is weak
 
-No external audit; one maintainer and no second reviewer; no TLS of its own; one fuzz target.
+No external audit; one maintainer and no second reviewer; no TLS of its own; fuzz targets for the parsers of names, paths, tokens, settings and headers, not yet for the bodies of manifests, poms and packuments (see [testing.md](testing.md), "Fuzzing").

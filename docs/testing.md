@@ -212,6 +212,32 @@ log       ok       neither password, nor the token, is in the log of the program
 | `GODEPOT_STAND_PORT` | The first of the three ports of the stand: godepot's rqlite, then blobgate's rqlite, then blobgate (default 24801). The three must be below 32768, out of the kernel's own range of ports. |
 | `GODEPOT_STAND_SCRIPT` | The path of the stand script, for `tools/probe kill` (default `tools/test/blobgate-stand.py`). |
 
+## Fuzzing
+
+Go's own fuzzing (`func FuzzXxx(f *testing.F)`). `go test` replays the seeds (`f.Add`) and every input kept in `testdata/fuzz/<target>/` on each run, so a found fault stays a regression test. 17 targets, each a parser of a thing that comes from outside:
+
+| Target | Package | What it checks besides "does not panic" |
+|---|---|---|
+| `FuzzParseRange` | `internal/format` | an accepted `Range` lies inside the body (`0 <= from <= to < size`) |
+| `FuzzParseRule` | `internal/policy` | an entry is a digest or a name, and written out again it reads back the same |
+| `FuzzParse`, `FuzzParseSemver` | `internal/gomod` | an accepted address names a module with no `.` or `..` part and a version that is semver |
+| `FuzzParse` | `internal/npm` | no `.` or `..` part in the package or the file |
+| `FuzzParse`, `FuzzParseFilename`, `FuzzParseHeaders` | `internal/pypi` | no `/` in a project or a file; a project is already normal; header keys are lower case, trimmed |
+| `FuzzParse` | `internal/maven` | no `.` or `..` part in group, artifact, version or file |
+| `FuzzParse` | `internal/oci` | the image is the front of the path, and the route written again is the path |
+| `FuzzSplitToken` | `internal/auth` | a token taken has an id of 12 bytes and a secret of 20 or more, and the parts make the token |
+| `FuzzMatch` | `internal/auth` | the scope pattern (it was there before) |
+| `FuzzPeek` | `internal/oidc` | a token of a CI job read before anything is checked; an issuer is never empty |
+| `FuzzParseParams` | `internal/upstream` | the challenge of an upstream; keys are lower case |
+| `FuzzParseCA` | `internal/ldapauth` | only certificates are taken, never a private key |
+| `FuzzParse`, `FuzzParseUsers` | `internal/settings` | what is accepted is written out and read again, and the second reading is the same (settings) or accepted (users) |
+
+**The weak form:** `FuzzPeek`, `FuzzParseParams` and `FuzzParseCA` have only a small invariant; they mostly show that a hostile input does not panic or hang. **Not covered:** the bodies a parser reads inside the formats (OCI manifests, `pom.xml`, packuments, `METADATA` beyond its headers, archives of uploads) and what the proxy reads from an upstream's answer.
+
+The run is `python3 -I tools/fuzz/run.py --time 30s --junit fuzz.xml --out fuzz-out`: it finds the targets itself, runs each alone, writes JUnit XML, and keeps a failing input (to commit under `testdata/fuzz/`) and the corpus in `--out`. The workflow `fuzz` does it for **20 s each on every pull request**, **10 min each once a week** (Sunday 03:37 UTC, about three hours), and for a time that you type when you start it by hand; the results are a build artifact. A failing input is mended in the code, never by a shorter time or by leaving the target out.
+
+**Run 2026-12-16, on one workstation, 20 s for each target** (and 2 s for each through `tools/fuzz/run.py`: 17 targets, none failed). It found one fault, **mended**: npm took `.` and `..` (and `@.` and `@..` as a scope) for names of packages, because the pattern for old names lets a name begin with a dot (`TestDotNamesAreNotPackages`). It also showed two invariants of ours that were wrong, not the code (an empty image in the OCI route, which `CheckImage` refuses later; a `\r` inside a header key), and they were rewritten, not the targets dropped. **Not run:** the weekly run (the workflow has not run on GitHub yet), the first long run.
+
 ## What was run
 
 On 2026-11-17, on one workstation with the stand above (blobgate 0.6.1 as the image, two directory nodes, rqlite 10.x as the image `rqlite/rqlite`):

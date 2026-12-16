@@ -5,7 +5,12 @@ All notable changes. The form is that of [Keep a Changelog](https://keepachangel
 ## [Unreleased]
 
 ### Added
+* **Fuzz targets** for 16 more parsers of what comes from outside (paths and names of the formats, `Range`, tokens, settings, users, policy rules, headers, certificates), and a workflow `fuzz` (20 s for each on a pull request, 10 min each once a week; `tools/fuzz/run.py`, JUnit XML, the corpus and any crash as an artifact) ([docs/testing.md](docs/testing.md), "Fuzzing").
+
 * **Browse in the web pages** (the next part of O8): `GET /api/v1/browse` lists the repositories a token may read, and `GET /api/v1/browse/<repository>` lists the files of a repository of the format `raw`, `go`, `pypi`, `npm` or `maven` (`?prefix=`, `?after=`, `?limit=`), only what the token may read, with paging. The pages have a Browse page that any account may open; the admin pages still need an admin token. Nothing is stored differently. The format `oci` and groups are not listed yet ([docs/api.md](docs/api.md), [docs/web.md](docs/web.md)).
+
+### Fixed
+* **npm took `.` and `..` for the names of packages** (and `@.` and `@..` for scopes). They are refused now (found by the fuzz target).
 
 ## [0.11.1] - 2026-12-14
 

@@ -16,7 +16,7 @@ Explanation. The assets, who may attack, what answers it and what is left. Made 
 | Guesser of passwords | get into an account | slow hash, lock after 5, 30 failures a minute per address, a password never gives admin | a lock says that a name exists; behind a proxy all share one address |
 | Network attacker | read tokens and passwords; change answers | HTTPS on the port when a certificate is given, else a TLS reverse proxy; outgoing LDAP is always encrypted, https upstreams are checked | a port left in plain HTTP, the metrics port, and an `http` rqlite, blobgate or upstream are readable on their network |
 | Anyone who can name a URL (upstream redirect, token service, JWKS) | reach internal services (SSRF) | private addresses refused after resolving; the upstream's address is the operator's only | `allow_private` turns it off for that upstream or issuer |
-| Writer of a hostile upload | exhaust memory or disk; escape a path | size and count limits per format, names and paths checked, archives read and never unpacked to disk, quotas | only one parser is fuzzed; no quota by default |
+| Writer of a hostile upload | exhaust memory or disk; escape a path | size and count limits per format, names and paths checked, archives read and never unpacked to disk, quotas | 17 fuzz targets (see [testing.md](testing.md)), a weak form for some; no quota by default |
 | Holder of a CI token of a trusted issuer | publish as the robot | a trust must pin the repository or project; exchange gives 15 minutes, never admin | who can run that job can publish |
 | Taken-over directory server | become any directory user | local accounts are never taken over; directory users are never admin; certificate checked | its users' grants are the attacker's |
 | Dependency or build of godepot itself | ship bad code | pinned actions, `go.sum` and the checksum database, govulncheck, dependency review, signed releases | base images are pinned by tag, not digest |
@@ -40,4 +40,4 @@ Explanation. The assets, who may attack, what answers it and what is left. Made 
 
 ## To do
 
-Fuzz tests for each parser; base images pinned by digest.
+Fuzz targets for the bodies that the parsers read inside the formats (OCI manifests, `pom.xml`, packuments, the archives of uploads, the answers of an upstream); the names, paths, tokens and settings are fuzzed already ([testing.md](testing.md), "Fuzzing"). Base images pinned by digest.

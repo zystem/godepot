@@ -33,6 +33,11 @@ func validName(n string, strict bool) bool {
 	if strict {
 		re = newPart
 	}
+	for _, e := range strings.Split(n, "/") {
+		if e == "." || e == ".." || e == "@." || e == "@.." { // the pattern lets a name begin with a dot; these two are directories, not names
+			return false
+		}
+	}
 	scope, name, scoped := strings.Cut(n, "/")
 	if !scoped {
 		return !strings.HasPrefix(n, "@") && re.MatchString(n)
