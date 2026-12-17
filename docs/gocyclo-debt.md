@@ -1,6 +1,6 @@
 # Functions over the limit of gocyclo
 
-Reference. The linter `gocyclo` of [golangci-lint](https://golangci-lint.run/) is on with the limit **15** (`.golangci.yml`). When it was switched on (2026-12-17, golangci-lint v2.16.0) **109 functions were over the limit: 69 in the program and 40 in tests.** They are the baseline: the file sets `new-from-rev` to the commit before the change, so a function on this list is checked again as soon as its lines change, and every new function is checked at once. The baseline is not a way to raise the limit: each refactoring takes functions off this list, and when it is empty the setting `new-from-rev` is removed. **Refactored so far (2026-12-17): 25 functions, taken off the list, 84 are left:** the `parse` of npm, pypi, maven and oci, `loadConfig`, the `key` of a JWK, `mayReadSomewhere`, the `check` of an OCI manifest, `wheelMetadata`, `read` of the settings calls, `challenge` of the upstream client (a token service), and the tests `TestNames` and `TestUsersFile` (split in two, the same checks), `Plan` of the cleanup engine (compared with the old code on a real rqlite cluster: 6000 reports on random repositories, then the changed lines of the old code, one by one), `Check`, `checkProxy`, `checkTrust`, `checkLDAP`, `checkGroup` and the users file's `check` of the settings, `ParseRange`, `validName` and `checkZip`. Each was compared with the old code on millions of inputs by a differential fuzz run (the old and the new function side by side, the same answer, a changed message is found), and the tests of the package pass. The list is taken from the run of that day, with the fixes of the other linters in; it is not generated again.
+Reference. The linter `gocyclo` of [golangci-lint](https://golangci-lint.run/) is on with the limit **15** (`.golangci.yml`). When it was switched on (2026-12-17, golangci-lint v2.16.0) **109 functions were over the limit: 69 in the program and 40 in tests.** They are the baseline: the file sets `new-from-rev` to the commit before the change, so a function on this list is checked again as soon as its lines change, and every new function is checked at once. The baseline is not a way to raise the limit: each refactoring takes functions off this list, and when it is empty the setting `new-from-rev` is removed. **Refactored so far (2026-12-17): 27 functions, taken off the list, 82 are left:** the `parse` of npm, pypi, maven and oci, `loadConfig`, the `key` of a JWK, `mayReadSomewhere`, the `check` of an OCI manifest, `wheelMetadata`, `read` of the settings calls, `challenge` of the upstream client (a token service), and the tests `TestNames` and `TestUsersFile` (split in two, the same checks), `Plan` of the cleanup engine (compared with the old code on a real rqlite cluster: 6000 reports on random repositories, then the changed lines of the old code, one by one), `(*Trash).Move` and `(*Layer).Reconcile` (compared with the old code on a database and a store that are made up in the test, 20000 and 3000 cases, with a failure at each step; the calls they make are the same, in the same order), `(*Raw).get` and `(*Raw).list` (compared with the old code on a database and a store made up in the test, 20000 requests each, with the headers, the metrics, the read log and the queries compared too), `Check`, `checkProxy`, `checkTrust`, `checkLDAP`, `checkGroup` and the users file's `check` of the settings, `ParseRange`, `validName` and `checkZip`. Each was compared with the old code on millions of inputs by a differential fuzz run (the old and the new function side by side, the same answer, a changed message is found), and the tests of the package pass. The list is taken from the run of that day, with the fixes of the other linters in; it is not generated again.
 
 ## In the program
 
@@ -27,7 +27,6 @@ Reference. The linter `gocyclo` of [golangci-lint](https://golangci-lint.run/) i
 | 22 | `(*Rqlite).exec` | `internal/meta/rqlite.go` |
 | 22 | `(*NPM).proxyDoc` | `internal/npm/proxy.go` |
 | 22 | `(*Server).credentials` | `internal/server/credentials.go` |
-| 22 | `(*Trash).Move` | `internal/trash/trash.go` |
 | 22 | `probeSlow` | `tools/probe/main.go` |
 | 21 | `(*Server).exchange` | `internal/server/oidc.go` |
 | 20 | `(*app).validate` | `cmd/godepot/main.go` |
@@ -40,7 +39,6 @@ Reference. The linter `gocyclo` of [golangci-lint](https://golangci-lint.run/) i
 | 18 | `(*Server).tokens` | `internal/server/api.go` |
 | 18 | `(*Server).directoryCA` | `internal/server/ldap.go` |
 | 17 | `(*app).pass` | `cmd/godepot/main.go` |
-| 17 | `(*Layer).Reconcile` | `internal/blob/collect.go` |
 | 17 | `(*NPM).Serve` | `internal/npm/npm.go` |
 | 17 | `(*PyPI).hosted` | `internal/pypi/pypi.go` |
 | 17 | `(*Server).check` | `internal/server/ldap.go` |
