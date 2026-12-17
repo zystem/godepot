@@ -396,30 +396,40 @@ func (j jwk) key() (key, bool) {
 	if j.Use != "" && j.Use != "sig" {
 		return key{}, false
 	}
-	dec := func(s string) []byte {
-		b, err := base64.RawURLEncoding.DecodeString(s)
-		if err != nil {
-			return nil
-		}
-		return b
-	}
 	switch j.Kty {
 	case "RSA":
-		n, e := new(big.Int).SetBytes(dec(j.N)), new(big.Int).SetBytes(dec(j.E))
-		if (j.Alg != "" && j.Alg != "RS256") || n.BitLen() < 2048 || n.BitLen() > 8192 || !e.IsInt64() || e.Int64() < 3 || e.Int64() > 1<<31-1 || e.Bit(0) == 0 {
-			return key{}, false
-		}
-		return key{id: j.Kid, alg: "RS256", pub: &rsa.PublicKey{N: n, E: int(e.Int64())}}, true
+		return j.rsaKey()
 	case "EC":
-		x, y := dec(j.X), dec(j.Y)
-		if (j.Alg != "" && j.Alg != "ES256") || j.Crv != "P-256" || len(x) != 32 || len(y) != 32 {
-			return key{}, false
-		}
-		pub, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), append(append([]byte{4}, x...), y...)) // checks that the point is on the curve
-		if err != nil {
-			return key{}, false
-		}
-		return key{id: j.Kid, alg: "ES256", pub: pub}, true
+		return j.ecKey()
 	}
 	return key{}, false
+}
+
+// decodeB64 is a number of a key as the base64 of its bytes; nil when it is not.
+func decodeB64(s string) []byte {
+	b, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil {
+		return nil
+	}
+	return b
+}
+
+func (j jwk) rsaKey() (key, bool) {
+	n, e := new(big.Int).SetBytes(decodeB64(j.N)), new(big.Int).SetBytes(decodeB64(j.E))
+	if (j.Alg != "" && j.Alg != "RS256") || n.BitLen() < 2048 || n.BitLen() > 8192 || !e.IsInt64() || e.Int64() < 3 || e.Int64() > 1<<31-1 || e.Bit(0) == 0 {
+		return key{}, false
+	}
+	return key{id: j.Kid, alg: "RS256", pub: &rsa.PublicKey{N: n, E: int(e.Int64())}}, true
+}
+
+func (j jwk) ecKey() (key, bool) {
+	x, y := decodeB64(j.X), decodeB64(j.Y)
+	if (j.Alg != "" && j.Alg != "ES256") || j.Crv != "P-256" || len(x) != 32 || len(y) != 32 {
+		return key{}, false
+	}
+	pub, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), append(append([]byte{4}, x...), y...)) // checks that the point is on the curve
+	if err != nil {
+		return key{}, false
+	}
+	return key{id: j.Kid, alg: "ES256", pub: pub}, true
 }

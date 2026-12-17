@@ -7,6 +7,7 @@ import (
 
 	"github.com/zystem/godepot/internal/auth"
 	"github.com/zystem/godepot/internal/meta"
+	"github.com/zystem/godepot/internal/settings"
 )
 
 // The calls that the web pages use to look at what the repositories hold (docs/spec.md, O8). They change nothing, and each answers with what the token may read, not with what exists:
@@ -131,23 +132,26 @@ func (s *Server) browseFiles(w http.ResponseWriter, r *http.Request, p *auth.Pri
 // mayReadSomewhere says whether the token has a right to read in the repository at some path (a grant for `releases/**`), which is enough to look at the files it may read.
 func (s *Server) mayReadSomewhere(p *auth.Principal, repo string) bool {
 	set := s.Settings.Load()
-	if p.Anonymous() {
+	if p.Anonymous() || !scopeReads(p, repo) {
 		return false
 	}
-	scoped := false
+	return p.Admin || grantReads(set, p, repo)
+}
+
+// scopeReads says whether the scope of the token has a right to read (or to administer) a repository of this name.
+func scopeReads(p *auth.Principal, repo string) bool {
 	for _, g := range p.Scope {
 		for _, a := range g.Actions {
 			if (a == auth.Read || a == auth.Admin) && anyRepo(g.Repositories, repo) {
-				scoped = true
+				return true
 			}
 		}
 	}
-	if !scoped {
-		return false
-	}
-	if p.Admin {
-		return true
-	}
+	return false
+}
+
+// grantReads says whether a right of the account, or of one of its groups, reads (or administers) a repository of this name.
+func grantReads(set *settings.Settings, p *auth.Principal, repo string) bool {
 	for _, g := range set.Grants {
 		if ((g.Account != "" && g.Account == p.Account) || (g.Group != "" && p.InGroup(g.Group))) && anyRepo(g.Repositories, repo) {
 			for _, a := range g.Actions {
