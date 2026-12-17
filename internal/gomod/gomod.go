@@ -198,27 +198,59 @@ func checkZip(ctx context.Context, l *blob.Layer, digest string, size int64, mod
 	if err != nil {
 		return nil, errors.New("the body is not a zip")
 	}
+	return checkFiles(zr, module, version)
+}
+
+// checkFiles checks the files of a zip that was read, and returns its go.mod.
+func checkFiles(zr *zip.Reader, module, version string) ([]byte, error) {
 	if len(zr.File) > maxEntries {
 		return nil, fmt.Errorf("the zip has more than %d files", maxEntries)
 	}
 	prefix := module + "@" + version + "/"
+	gomod, err := zipEntries(zr.File, prefix)
+	if err != nil {
+		return nil, err
+	}
+	if gomod == nil {
+		return nil, errors.New("the zip has no go.mod at its root")
+	}
+	b, err := readGoMod(gomod)
+	if err != nil {
+		return nil, err
+	}
+	if got := modulePath(b); got != module {
+		return nil, fmt.Errorf("the go.mod names the module %q, the address %q", got, module)
+	}
+	return b, nil
+}
+
+// checkEntryName says what is wrong with the name of one entry of the zip.
+func checkEntryName(n, prefix string, seen map[string]bool) error {
+	switch {
+	case !strings.HasPrefix(n, prefix):
+		return fmt.Errorf("the file %q is not under %q", n, prefix)
+	case strings.Contains(n, "\\") || strings.Contains(n, "\x00") || strings.Contains(n, "//"):
+		return fmt.Errorf("the name %q is not allowed", n)
+	case seen[n]:
+		return fmt.Errorf("the file %q is in the zip twice", n)
+	}
+	for _, part := range strings.Split(strings.TrimSuffix(n, "/"), "/") {
+		if part == ".." || part == "." {
+			return fmt.Errorf("the name %q has a %q part", n, part)
+		}
+	}
+	return nil
+}
+
+// zipEntries checks every entry and returns the go.mod at the root (nil when there is none).
+func zipEntries(files []*zip.File, prefix string) (*zip.File, error) {
 	seen := map[string]bool{}
 	var total uint64
 	var gomod *zip.File
-	for _, f := range zr.File {
+	for _, f := range files {
 		n := f.Name
-		switch {
-		case !strings.HasPrefix(n, prefix):
-			return nil, fmt.Errorf("the file %q is not under %q", n, prefix)
-		case strings.Contains(n, "\\") || strings.Contains(n, "\x00") || strings.Contains(n, "//"):
-			return nil, fmt.Errorf("the name %q is not allowed", n)
-		case seen[n]:
-			return nil, fmt.Errorf("the file %q is in the zip twice", n)
-		}
-		for _, part := range strings.Split(strings.TrimSuffix(n, "/"), "/") {
-			if part == ".." || part == "." {
-				return nil, fmt.Errorf("the name %q has a %q part", n, part)
-			}
+		if err := checkEntryName(n, prefix, seen); err != nil {
+			return nil, err
 		}
 		seen[n] = true
 		if strings.HasSuffix(n, "/") {
@@ -232,9 +264,10 @@ func checkZip(ctx context.Context, l *blob.Layer, digest string, size int64, mod
 			gomod = f
 		}
 	}
-	if gomod == nil {
-		return nil, errors.New("the zip has no go.mod at its root")
-	}
+	return gomod, nil
+}
+
+func readGoMod(gomod *zip.File) ([]byte, error) {
 	if gomod.UncompressedSize64 > maxGoMod {
 		return nil, errors.New("the go.mod is too large")
 	}
@@ -246,9 +279,6 @@ func checkZip(ctx context.Context, l *blob.Layer, digest string, size int64, mod
 	b, err := io.ReadAll(io.LimitReader(rc, maxGoMod+1))
 	if err != nil || len(b) > maxGoMod {
 		return nil, errors.New("the go.mod cannot be read")
-	}
-	if got := modulePath(b); got != module {
-		return nil, fmt.Errorf("the go.mod names the module %q, the address %q", got, module)
 	}
 	return b, nil
 }

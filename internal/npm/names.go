@@ -34,17 +34,19 @@ func hasDirectoryPart(n string) bool {
 	return false
 }
 
+// reservedName: a name that is empty, too long, or one that npm keeps for itself.
+func reservedName(n string) bool {
+	return n == "" || len(n) > maxName || n == "node_modules" || n == "favicon.ico"
+}
+
 // validName says whether the name is a package name: "name" or "@scope/name". strict is for a name to publish (lower case); otherwise old names are read.
 func validName(n string, strict bool) bool {
-	if n == "" || len(n) > maxName || n == "node_modules" || n == "favicon.ico" {
+	if reservedName(n) || hasDirectoryPart(n) {
 		return false
 	}
 	re := oldPart
 	if strict {
 		re = newPart
-	}
-	if hasDirectoryPart(n) {
-		return false
 	}
 	scope, name, scoped := strings.Cut(n, "/")
 	if !scoped {

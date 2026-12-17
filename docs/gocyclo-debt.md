@@ -1,6 +1,6 @@
 # Functions over the limit of gocyclo
 
-Reference. The linter `gocyclo` of [golangci-lint](https://golangci-lint.run/) is on with the limit **15** (`.golangci.yml`). When it was switched on (2026-12-17, golangci-lint v2.16.0) **109 functions were over the limit: 69 in the program and 40 in tests.** They are the baseline: the file sets `new-from-rev` to the commit before the change, so a function on this list is checked again as soon as its lines change, and every new function is checked at once. The baseline is not a way to raise the limit: each refactoring takes functions off this list, and when it is empty the setting `new-from-rev` is removed. **Refactored so far (2026-12-17): 7 functions, taken off the list, 102 are left:** the `parse` of npm, pypi and maven, and `Check`, `checkProxy`, `checkTrust` and `checkLDAP` of the settings. Each was compared with the old code on millions of inputs by a differential fuzz run (the old and the new function side by side, the same answer, a changed message is found), and the tests of the package pass. The list is taken from the run of that day, with the fixes of the other linters in; it is not generated again.
+Reference. The linter `gocyclo` of [golangci-lint](https://golangci-lint.run/) is on with the limit **15** (`.golangci.yml`). When it was switched on (2026-12-17, golangci-lint v2.16.0) **109 functions were over the limit: 69 in the program and 40 in tests.** They are the baseline: the file sets `new-from-rev` to the commit before the change, so a function on this list is checked again as soon as its lines change, and every new function is checked at once. The baseline is not a way to raise the limit: each refactoring takes functions off this list, and when it is empty the setting `new-from-rev` is removed. **Refactored so far (2026-12-17): 13 functions, taken off the list, 96 are left:** the `parse` of npm, pypi, maven and oci, `Check`, `checkProxy`, `checkTrust`, `checkLDAP`, `checkGroup` and the users file's `check` of the settings, `ParseRange`, `validName` and `checkZip`. Each was compared with the old code on millions of inputs by a differential fuzz run (the old and the new function side by side, the same answer, a changed message is found), and the tests of the package pass. The list is taken from the run of that day, with the fixes of the other linters in; it is not generated again.
 
 ## In the program
 
@@ -32,17 +32,14 @@ Reference. The linter `gocyclo` of [golangci-lint](https://golangci-lint.run/) i
 | 22 | `(*Trash).Move` | `internal/trash/trash.go` |
 | 22 | `probeSlow` | `tools/probe/main.go` |
 | 21 | `(*Engine).Plan` | `internal/cleanup/cleanup.go` |
-| 21 | `checkZip` | `internal/gomod/gomod.go` |
 | 21 | `(*Server).exchange` | `internal/server/oidc.go` |
 | 20 | `(*app).validate` | `cmd/godepot/main.go` |
 | 20 | `(*NPM).hosted` | `internal/npm/npm.go` |
 | 20 | `(*OCI).check` | `internal/oci/manifests.go` |
-| 20 | `parse` | `internal/oci/oci.go` |
 | 20 | `(jwk).key` | `internal/oidc/oidc.go` |
 | 20 | `probeMany` | `tools/probe/main.go` |
 | 19 | `(*Layer).Ingest` | `internal/blob/blob.go` |
 | 19 | `(*OCI).proxyManifest` | `internal/oci/proxy.go` |
-| 19 | `(*Users).check` | `internal/settings/users.go` |
 | 19 | `probeKill` | `tools/probe/main.go` |
 | 18 | `(*OCI).finish` | `internal/oci/blobs.go` |
 | 18 | `(*Raw).get` | `internal/raw/raw.go` |
@@ -51,12 +48,9 @@ Reference. The linter `gocyclo` of [golangci-lint](https://golangci-lint.run/) i
 | 18 | `(*Server).directoryCA` | `internal/server/ldap.go` |
 | 17 | `(*app).pass` | `cmd/godepot/main.go` |
 | 17 | `(*Layer).Reconcile` | `internal/blob/collect.go` |
-| 17 | `ParseRange` | `internal/format/util.go` |
 | 17 | `(*NPM).Serve` | `internal/npm/npm.go` |
 | 17 | `(*PyPI).hosted` | `internal/pypi/pypi.go` |
 | 17 | `(*Server).check` | `internal/server/ldap.go` |
-| 17 | `(*Settings).checkGroup` | `internal/settings/settings.go` |
-| 16 | `validName` | `internal/npm/names.go` |
 | 16 | `(*NPM).source` | `internal/npm/proxy.go` |
 | 16 | `(*OCI).pullManifest` | `internal/oci/proxy.go` |
 | 16 | `(*OCI).storeFetched` | `internal/oci/proxy.go` |
