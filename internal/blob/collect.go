@@ -106,62 +106,72 @@ func (l *Layer) Reconcile(ctx context.Context, dry bool) (Report, error) {
 	const hex = "0123456789abcdef"
 	for _, a := range hex {
 		for _, b := range hex {
-			part := string(a) + string(b)
-			rows, err := l.DB.Query(ctx, meta.S(`SELECT key, size, state, digest FROM blobs WHERE digest >= ? AND digest < ?`, part, part+"g"))
-			if err != nil {
-				return rep, err
-			}
-			type row struct {
-				size   int64
-				live   bool
-				digest string
-				seen   bool
-			}
-			known := make(map[string]*row, len(rows))
-			for _, r := range rows {
-				known[meta.Str(r[0])] = &row{size: meta.Int(r[1]), live: meta.Str(r[2]) == "live", digest: meta.Str(r[3])}
-			}
-			var unknown []Entry
-			if err := l.Store.List(ctx, "blobs/sha256/"+part+"/", func(e Entry) error {
-				if k := known[e.Key]; k != nil {
-					k.seen = k.size == e.Size
-				} else {
-					unknown = append(unknown, e)
-				}
-				return nil
-			}); err != nil {
-				return rep, fmt.Errorf("listing the store: %w", err)
-			}
-			for _, k := range known {
-				if !k.live {
-					continue
-				}
-				rep.Checked++
-				if !k.seen {
-					rep.Missing = append(rep.Missing, k.digest)
-				}
-			}
-			if err := l.strays(ctx, unknown, stray); err != nil {
+			if err := l.reconcilePart(ctx, string(a)+string(b), &rep, stray); err != nil {
 				return rep, err
 			}
 		}
 	}
+	return rep, l.reconcileUploads(ctx, stray)
+}
 
+// storedBlob is what the database says of a blob while a part of the store is compared with it.
+type storedBlob struct {
+	size   int64
+	live   bool
+	digest string
+	seen   bool
+}
+
+// reconcilePart compares the blobs whose digest begins with part with the listing of the store: the live ones that are missing, the keys that no row knows.
+func (l *Layer) reconcilePart(ctx context.Context, part string, rep *Report, stray func(Entry) error) error {
+	rows, err := l.DB.Query(ctx, meta.S(`SELECT key, size, state, digest FROM blobs WHERE digest >= ? AND digest < ?`, part, part+"g"))
+	if err != nil {
+		return err
+	}
+	known := make(map[string]*storedBlob, len(rows))
+	for _, r := range rows {
+		known[meta.Str(r[0])] = &storedBlob{size: meta.Int(r[1]), live: meta.Str(r[2]) == "live", digest: meta.Str(r[3])}
+	}
+	var unknown []Entry
+	if err := l.Store.List(ctx, "blobs/sha256/"+part+"/", func(e Entry) error {
+		if k := known[e.Key]; k != nil {
+			k.seen = k.size == e.Size
+		} else {
+			unknown = append(unknown, e)
+		}
+		return nil
+	}); err != nil {
+		return fmt.Errorf("listing the store: %w", err)
+	}
+	for _, k := range known {
+		if !k.live {
+			continue
+		}
+		rep.Checked++
+		if !k.seen {
+			rep.Missing = append(rep.Missing, k.digest)
+		}
+	}
+	return l.strays(ctx, unknown, stray)
+}
+
+// reconcileUploads looks at the staged keys of uploads/ that no row of uploads names.
+func (l *Layer) reconcileUploads(ctx context.Context, stray func(Entry) error) error {
 	var staged []Entry
 	if err := l.Store.List(ctx, "uploads/", func(e Entry) error { staged = append(staged, e); return nil }); err != nil {
-		return rep, fmt.Errorf("listing the store: %w", err)
+		return fmt.Errorf("listing the store: %w", err)
 	}
 	var unknown []Entry
 	for _, e := range staged {
 		rows, err := l.DB.Query(ctx, meta.S(`SELECT 1 FROM uploads WHERE key = ?`, e.Key))
 		if err != nil {
-			return rep, err
+			return err
 		}
 		if len(rows) == 0 {
 			unknown = append(unknown, e)
 		}
 	}
-	return rep, l.strays(ctx, unknown, stray)
+	return l.strays(ctx, unknown, stray)
 }
 
 // strays calls f for the keys that no row knew when the store was listed and that no row and no grave knows now: a blob that was made while the listing ran has a row by now.
