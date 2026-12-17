@@ -198,40 +198,47 @@ func one(set *settings.Settings, kind, name string) any {
 
 // read reads the body of a PUT as the thing of its kind. A name in the body may be left out; one that is there is the name of the address.
 func read(w http.ResponseWriter, r *http.Request, kind, name string) (any, bool) {
-	named := func(in *string) bool {
-		if *in != "" && *in != name {
-			fail(w, http.StatusBadRequest, "the name in the body is not the name of the address")
-			return false
-		}
-		*in = name
-		return true
-	}
 	switch kind {
 	case settings.KindRepository:
 		v := &settings.Repo{}
-		return v, readJSON(w, r, v) && named(&v.Name)
+		return v, readJSON(w, r, v) && sameName(w, &v.Name, name)
 	case settings.KindIssuer:
 		v := &settings.Issuer{}
-		return v, readJSON(w, r, v) && named(&v.Name)
+		return v, readJSON(w, r, v) && sameName(w, &v.Name, name)
 	case settings.KindTrust:
 		v := &settings.Trust{}
-		return v, readJSON(w, r, v) && named(&v.Name)
+		return v, readJSON(w, r, v) && sameName(w, &v.Name, name)
 	case settings.KindRights:
-		var v rights
-		if !readJSON(w, r, &v) {
-			return nil, false
-		}
-		if len(v.Rights) == 0 || v.Account != "" || v.Group != "" || v.Source != "" {
-			fail(w, http.StatusBadRequest, `the body is {"rights": [...]} with at least one; to take every right away, DELETE`)
-			return nil, false
-		}
-		return &v.Rights, true
+		return readRights(w, r)
 	case settings.KindLDAP:
 		v := &settings.LDAP{}
 		return v, readJSON(w, r, v)
 	}
 	v := &settings.Limits{}
 	return v, readJSON(w, r, v)
+}
+
+// sameName gives a name that was left out the name of the address, and refuses one that is not that name.
+func sameName(w http.ResponseWriter, in *string, name string) bool {
+	if *in != "" && *in != name {
+		fail(w, http.StatusBadRequest, "the name in the body is not the name of the address")
+		return false
+	}
+	*in = name
+	return true
+}
+
+// readRights reads {"rights": [...]}: at least one right, and nothing that says whose.
+func readRights(w http.ResponseWriter, r *http.Request) (any, bool) {
+	var v rights
+	if !readJSON(w, r, &v) {
+		return nil, false
+	}
+	if len(v.Rights) == 0 || v.Account != "" || v.Group != "" || v.Source != "" {
+		fail(w, http.StatusBadRequest, `the body is {"rights": [...]} with at least one; to take every right away, DELETE`)
+		return nil, false
+	}
+	return &v.Rights, true
 }
 
 func (s *Server) write(w http.ResponseWriter, r *http.Request, p *auth.Principal, kind, name string) {

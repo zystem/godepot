@@ -208,23 +208,17 @@ func wheelMetadata(r *http.Request, p *PyPI, digest string, size int64) ([]byte,
 	if err != nil {
 		return nil, errors.New("the wheel is not a zip")
 	}
+	return readWheelMetadata(zr)
+}
+
+// readWheelMetadata reads the METADATA of a wheel that was opened.
+func readWheelMetadata(zr *zip.Reader) ([]byte, error) {
 	if len(zr.File) > maxEntries {
 		return nil, fmt.Errorf("the wheel has more than %d files", maxEntries)
 	}
-	var md *zip.File
-	for _, f := range zr.File {
-		if strings.Contains(f.Name, "..") || strings.HasPrefix(f.Name, "/") || strings.Contains(f.Name, "\\") {
-			return nil, fmt.Errorf("the name %q is not allowed in a wheel", f.Name)
-		}
-		if dir, name, ok := strings.Cut(f.Name, "/"); ok && name == "METADATA" && strings.HasSuffix(dir, ".dist-info") {
-			if md != nil {
-				return nil, errors.New("the wheel has more than one METADATA")
-			}
-			md = f
-		}
-	}
-	if md == nil {
-		return nil, errors.New("the wheel has no <name>-<version>.dist-info/METADATA")
+	md, err := findMetadata(zr.File)
+	if err != nil {
+		return nil, err
 	}
 	if md.UncompressedSize64 > maxMetadata {
 		return nil, errors.New("the METADATA is too large")
@@ -239,6 +233,26 @@ func wheelMetadata(r *http.Request, p *PyPI, digest string, size int64) ([]byte,
 		return nil, errors.New("the METADATA cannot be read")
 	}
 	return b, nil
+}
+
+// findMetadata checks the names of the files of a wheel and returns the one METADATA.
+func findMetadata(files []*zip.File) (*zip.File, error) {
+	var md *zip.File
+	for _, f := range files {
+		if strings.Contains(f.Name, "..") || strings.HasPrefix(f.Name, "/") || strings.Contains(f.Name, "\\") {
+			return nil, fmt.Errorf("the name %q is not allowed in a wheel", f.Name)
+		}
+		if dir, name, ok := strings.Cut(f.Name, "/"); ok && name == "METADATA" && strings.HasSuffix(dir, ".dist-info") {
+			if md != nil {
+				return nil, errors.New("the wheel has more than one METADATA")
+			}
+			md = f
+		}
+	}
+	if md == nil {
+		return nil, errors.New("the wheel has no <name>-<version>.dist-info/METADATA")
+	}
+	return md, nil
 }
 
 // parseHeaders reads the headers of a METADATA (RFC 822 style) up to the first blank line: the first value of each, keys in lower case.
