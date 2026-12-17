@@ -49,6 +49,9 @@ func TestNames(t *testing.T) {
 	if !validName("JSONStream", false) || validName("JSONStream", true) {
 		t.Error("an old name is read, never published")
 	}
+}
+
+func TestVersionsTagsAndFiles(t *testing.T) {
 	for _, v := range []string{"1.0.0", "0.0.1", "1.2.3-rc.1", "1.2.3+build.5", "10.20.30-alpha.1+x"} {
 		if !validVersion(v) {
 			t.Errorf("version %q refused", v)

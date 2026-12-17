@@ -62,6 +62,9 @@ groups:
 	if len(db.Grants) != 2 || db.With(nil) != db {
 		t.Fatal("the settings of the database were changed")
 	}
+}
+
+func TestNoUsersFile(t *testing.T) {
 	var none *Users
 	if none.Has("account:alice") || none.Hash("alice") != "" || len(none.Names()) != 0 {
 		t.Fatal("no file")

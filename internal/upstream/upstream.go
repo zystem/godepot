@@ -464,37 +464,14 @@ func (c *Client) once(ctx context.Context, method, target string, header http.He
 // challenge answers a 401 that names a token service ("WWW-Authenticate: Bearer realm=..., service=..., scope=..."): it asks the service for a token, and keeps it. ok is false when there is no such
 // challenge or the service gave nothing. The credentials go to the service only when it is on the host of the upstream or on one of token_hosts (P8); otherwise the token is asked for with none.
 func (c *Client) challenge(ctx context.Context, resp *http.Response) (string, bool, error) {
-	h := resp.Header.Get("WWW-Authenticate")
-	scheme, rest, _ := strings.Cut(h, " ")
-	if !strings.EqualFold(scheme, "bearer") {
-		return "", false, nil
-	}
-	params := parseParams(rest)
-	realm, err := url.Parse(params["realm"])
-	if err != nil || (realm.Scheme != "https" && realm.Scheme != "http") || realm.Host == "" {
+	realm, params, ok := bearerRealm(resp.Header.Get("WWW-Authenticate"))
+	if !ok {
 		return "", false, nil
 	}
 	key := params["service"] + "|" + params["scope"] + "|" + realm.Host
-	q := realm.Query()
-	if v := params["service"]; v != "" {
-		q.Set("service", v)
-	}
-	if v := params["scope"]; v != "" {
-		q.Set("scope", v)
-	}
-	realm.RawQuery = q.Encode()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, realm.String(), nil)
-	if err != nil {
+	req := c.tokenRequest(ctx, realm, params)
+	if req == nil {
 		return "", false, nil
-	}
-	req.Header.Set("User-Agent", "godepot")
-	if c.trusts(realm.Hostname()) {
-		switch {
-		case c.pass != "":
-			req.SetBasicAuth(c.user, c.pass)
-		case c.token != "":
-			req.Header.Set("Authorization", "Bearer "+c.token)
-		}
 	}
 	tr, err := c.http.Do(req)
 	if err != nil {
@@ -510,32 +487,81 @@ func (c *Client) challenge(ctx context.Context, resp *http.Response) (string, bo
 	if tr.StatusCode != http.StatusOK {
 		return "", false, nil
 	}
+	t, life, ok := readToken(tr.Body)
+	if !ok {
+		return "", false, nil
+	}
+	c.mu.Lock()
+	c.toks[key] = bearer{token: t, expires: c.now().Add(life - 10*time.Second)}
+	c.mu.Unlock()
+	return key, true, nil
+}
+
+// bearerRealm reads a "Bearer realm=..., service=..., scope=..." challenge: the address of the token service and the parameters. ok is false for any other challenge.
+func bearerRealm(h string) (realm *url.URL, params map[string]string, ok bool) {
+	scheme, rest, _ := strings.Cut(h, " ")
+	if !strings.EqualFold(scheme, "bearer") {
+		return nil, nil, false
+	}
+	params = parseParams(rest)
+	realm, err := url.Parse(params["realm"])
+	if err != nil || (realm.Scheme != "https" && realm.Scheme != "http") || realm.Host == "" {
+		return nil, nil, false
+	}
+	return realm, params, true
+}
+
+// tokenRequest is the request to the token service; the credentials go with it only when the service is trusted. nil when it cannot be made.
+func (c *Client) tokenRequest(ctx context.Context, realm *url.URL, params map[string]string) *http.Request {
+	q := realm.Query()
+	if v := params["service"]; v != "" {
+		q.Set("service", v)
+	}
+	if v := params["scope"]; v != "" {
+		q.Set("scope", v)
+	}
+	realm.RawQuery = q.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, realm.String(), nil)
+	if err != nil {
+		return nil
+	}
+	req.Header.Set("User-Agent", "godepot")
+	if c.trusts(realm.Hostname()) {
+		switch {
+		case c.pass != "":
+			req.SetBasicAuth(c.user, c.pass)
+		case c.token != "":
+			req.Header.Set("Authorization", "Bearer "+c.token)
+		}
+	}
+	return req
+}
+
+// readToken reads the answer of a token service: the token, and how long it is kept (a minute when the service says nothing, five at most).
+func readToken(body io.Reader) (token string, life time.Duration, ok bool) {
 	var out struct {
 		Token       string `json:"token"`
 		AccessToken string `json:"access_token"`
 		ExpiresIn   int    `json:"expires_in"`
 	}
-	if err := decode(io.LimitReader(tr.Body, 64<<10), &out); err != nil {
-		return "", false, nil
+	if err := decode(io.LimitReader(body, 64<<10), &out); err != nil {
+		return "", 0, false
 	}
-	t := out.Token
-	if t == "" {
-		t = out.AccessToken
+	token = out.Token
+	if token == "" {
+		token = out.AccessToken
 	}
-	if t == "" {
-		return "", false, nil
+	if token == "" {
+		return "", 0, false
 	}
-	life := time.Duration(out.ExpiresIn) * time.Second
+	life = time.Duration(out.ExpiresIn) * time.Second
 	if life <= 0 {
 		life = time.Minute
 	}
 	if life > 5*time.Minute {
 		life = 5 * time.Minute
 	}
-	c.mu.Lock()
-	c.toks[key] = bearer{token: t, expires: c.now().Add(life - 10*time.Second)}
-	c.mu.Unlock()
-	return key, true, nil
+	return token, life, true
 }
 
 func (c *Client) trusts(host string) bool {
