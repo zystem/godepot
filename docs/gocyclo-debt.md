@@ -1,6 +1,6 @@
 # Functions over the limit of gocyclo
 
-Reference. The linter `gocyclo` of [golangci-lint](https://golangci-lint.run/) is on with the limit **15** (`.golangci.yml`). When it was switched on (2026-12-17, golangci-lint v2.16.0) **109 functions were over the limit: 69 in the program and 40 in tests.** They are the baseline: the file sets `new-from-rev` to the commit before the change, so a function on this list is checked again as soon as its lines change, and every new function is checked at once. The baseline is not a way to raise the limit: each refactoring takes functions off this list, and when it is empty the setting `new-from-rev` is removed. **Refactored so far (2026-12-17): 19 functions, taken off the list, 90 are left:** the `parse` of npm, pypi, maven and oci, `loadConfig`, the `key` of a JWK, `mayReadSomewhere`, the `check` of an OCI manifest, `wheelMetadata`, `read` of the settings calls, `Check`, `checkProxy`, `checkTrust`, `checkLDAP`, `checkGroup` and the users file's `check` of the settings, `ParseRange`, `validName` and `checkZip`. Each was compared with the old code on millions of inputs by a differential fuzz run (the old and the new function side by side, the same answer, a changed message is found), and the tests of the package pass. The list is taken from the run of that day, with the fixes of the other linters in; it is not generated again.
+Reference. The linter `gocyclo` of [golangci-lint](https://golangci-lint.run/) is on with the limit **15** (`.golangci.yml`). When it was switched on (2026-12-17, golangci-lint v2.16.0) **109 functions were over the limit: 69 in the program and 40 in tests.** They are the baseline: the file sets `new-from-rev` to the commit before the change, so a function on this list is checked again as soon as its lines change, and every new function is checked at once. The baseline is not a way to raise the limit: each refactoring takes functions off this list, and when it is empty the setting `new-from-rev` is removed. **Refactored so far (2026-12-17): 22 functions, taken off the list, 87 are left:** the `parse` of npm, pypi, maven and oci, `loadConfig`, the `key` of a JWK, `mayReadSomewhere`, the `check` of an OCI manifest, `wheelMetadata`, `read` of the settings calls, `challenge` of the upstream client (a token service), and the tests `TestNames` and `TestUsersFile` (split in two, the same checks), `Check`, `checkProxy`, `checkTrust`, `checkLDAP`, `checkGroup` and the users file's `check` of the settings, `ParseRange`, `validName` and `checkZip`. Each was compared with the old code on millions of inputs by a differential fuzz run (the old and the new function side by side, the same answer, a changed message is found), and the tests of the package pass. The list is taken from the run of that day, with the fixes of the other linters in; it is not generated again.
 
 ## In the program
 
@@ -23,7 +23,6 @@ Reference. The linter `gocyclo` of [golangci-lint](https://golangci-lint.run/) i
 | 23 | `(*Raw).proxyGet` | `internal/raw/proxy.go` |
 | 23 | `(*Directory).serve` | `internal/testutil/directory.go` |
 | 23 | `(*Client).doTarget` | `internal/upstream/upstream.go` |
-| 23 | `(*Client).challenge` | `internal/upstream/upstream.go` |
 | 23 | `main` | `tools/ocibig/main.go` |
 | 22 | `(*Rqlite).exec` | `internal/meta/rqlite.go` |
 | 22 | `(*NPM).proxyDoc` | `internal/npm/proxy.go` |
@@ -84,11 +83,9 @@ Reference. The linter `gocyclo` of [golangci-lint](https://golangci-lint.run/) i
 | 21 | `TestCredentialsFromTheDatabase` | `internal/upstream/credentials_test.go` |
 | 20 | `TestTokenLife` | `internal/auth/auth_test.go` |
 | 20 | `TestReconcile` | `internal/blob/blob_test.go` |
-| 20 | `TestNames` | `internal/npm/names_test.go` |
 | 20 | `TestPyPIHosted` | `internal/proxytest/pypi_test.go` |
 | 20 | `TestSettingsByAPI` | `internal/server/config_test.go` |
 | 20 | `TestACIJobExchangesItsToken` | `internal/server/oidc_test.go` |
-| 20 | `TestUsersFile` | `internal/settings/users_test.go` |
 | 19 | `TestRevokeAndDisable` | `internal/auth/auth_test.go` |
 | 19 | `TestRawProxyErrorsPauseAndAreNeverNotFound` | `internal/proxytest/raw_test.go` |
 | 19 | `TestAPIAccountsAndTokens` | `internal/server/api_test.go` |
