@@ -106,23 +106,41 @@ type route struct {
 // "<image>/referrers/<digest>". The image is read from the left: the words of the API are looked for from the right, so an image may be called "blobs" or "tags".
 func parse(path string) (route, bool) {
 	p := strings.Split(path, "/")
+	if rt, ok := parseBlobs(p); ok {
+		return rt, true
+	}
+	return parseNamed(p)
+}
+
+// joined is the image: the first k parts of the path.
+func joined(p []string, k int) string { return strings.Join(p[:k], "/") }
+
+// parseBlobs reads the addresses of the blobs and of their uploads.
+func parseBlobs(p []string) (route, bool) {
 	n := len(p)
-	img := func(k int) string { return strings.Join(p[:k], "/") }
 	switch {
 	case n >= 2 && p[n-2] == "blobs" && p[n-1] == "uploads": // the address without the closing "/"
-		return route{image: img(n - 2), kind: kUploads}, true
+		return route{image: joined(p, n-2), kind: kUploads}, true
 	case n >= 3 && p[n-3] == "blobs" && p[n-2] == "uploads" && p[n-1] == "":
-		return route{image: img(n - 3), kind: kUploads}, true
+		return route{image: joined(p, n-3), kind: kUploads}, true
 	case n >= 3 && p[n-3] == "blobs" && p[n-2] == "uploads":
-		return route{image: img(n - 3), kind: kUpload, ref: p[n-1]}, true
+		return route{image: joined(p, n-3), kind: kUpload, ref: p[n-1]}, true
 	case n >= 2 && p[n-2] == "blobs":
-		return route{image: img(n - 2), kind: kBlob, ref: p[n-1]}, true
+		return route{image: joined(p, n-2), kind: kBlob, ref: p[n-1]}, true
+	}
+	return route{}, false
+}
+
+// parseNamed reads the addresses of the manifests, the tags and the referrers.
+func parseNamed(p []string) (route, bool) {
+	n := len(p)
+	switch {
 	case n >= 2 && p[n-2] == "manifests":
-		return route{image: img(n - 2), kind: kManifest, ref: p[n-1]}, true
+		return route{image: joined(p, n-2), kind: kManifest, ref: p[n-1]}, true
 	case n >= 2 && p[n-2] == "tags" && p[n-1] == "list":
-		return route{image: img(n - 2), kind: kTags}, true
+		return route{image: joined(p, n-2), kind: kTags}, true
 	case n >= 2 && p[n-2] == "referrers":
-		return route{image: img(n - 2), kind: kReferrers, ref: p[n-1]}, true
+		return route{image: joined(p, n-2), kind: kReferrers, ref: p[n-1]}, true
 	}
 	return route{}, false
 }

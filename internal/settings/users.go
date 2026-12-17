@@ -79,39 +79,8 @@ func ParseUsers(r io.Reader) (*Users, error) {
 func (u *Users) check() error {
 	var errs []error
 	add := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
-	rights := func(who string, list []UserRight) {
-		for _, r := range list {
-			g := auth.Grant{Repositories: r.Repositories, Paths: r.Paths, Actions: r.Actions}
-			if err := g.Check(); err != nil {
-				add("%s: %v", who, err)
-			}
-		}
-	}
 	for _, name := range u.Names() {
-		who, x := fmt.Sprintf("user %q", name), u.Users[name]
-		if err := auth.CheckName(name); err != nil {
-			add("%s: %v", who, err)
-		}
-		own, ownErr := auth.IsOwnHash(x.PasswordHash)
-		switch h := x.PasswordHash; {
-		case h == "":
-		case x.Robot:
-			add("%s: a robot has no password", who)
-		case own:
-			if ownErr != nil {
-				add("%s: password_hash: %v", who, ownErr)
-			}
-		default:
-			// the hash itself is never named in a message
-			cost, err := bcrypt.Cost([]byte(h))
-			switch {
-			case err != nil || len(h) != 60 || (!strings.HasPrefix(h, "$2a$") && !strings.HasPrefix(h, "$2b$") && !strings.HasPrefix(h, "$2y$")):
-				add("%s: password_hash is not a hash that is taken: `godepot hash-password` prints one (a bcrypt hash is taken too)", who)
-			case cost < MinBcryptCost || cost > MaxBcryptCost:
-				add("%s: password_hash has the bcrypt cost %d: it is %d to %d", who, cost, MinBcryptCost, MaxBcryptCost)
-			}
-		}
-		rights(who, x.Rights)
+		checkUser(fmt.Sprintf("user %q", name), name, u.Users[name], add)
 	}
 	for _, name := range sortedKeys(u.Groups) {
 		who := fmt.Sprintf("group %q", name)
@@ -121,9 +90,48 @@ func (u *Users) check() error {
 		if len(u.Groups[name].Rights) == 0 {
 			add("%s: rights is required", who)
 		}
-		rights(who, u.Groups[name].Rights)
+		checkRights(who, u.Groups[name].Rights, add)
 	}
 	return errors.Join(errs...)
+}
+
+func checkRights(who string, list []UserRight, add func(string, ...any)) {
+	for _, r := range list {
+		g := auth.Grant{Repositories: r.Repositories, Paths: r.Paths, Actions: r.Actions}
+		if err := g.Check(); err != nil {
+			add("%s: %v", who, err)
+		}
+	}
+}
+
+func checkUser(who, name string, x User, add func(string, ...any)) {
+	if err := auth.CheckName(name); err != nil {
+		add("%s: %v", who, err)
+	}
+	checkPasswordHash(who, x, add)
+	checkRights(who, x.Rights, add)
+}
+
+func checkPasswordHash(who string, x User, add func(string, ...any)) {
+	own, ownErr := auth.IsOwnHash(x.PasswordHash)
+	switch h := x.PasswordHash; {
+	case h == "":
+	case x.Robot:
+		add("%s: a robot has no password", who)
+	case own:
+		if ownErr != nil {
+			add("%s: password_hash: %v", who, ownErr)
+		}
+	default:
+		// the hash itself is never named in a message
+		cost, err := bcrypt.Cost([]byte(h))
+		switch {
+		case err != nil || len(h) != 60 || (!strings.HasPrefix(h, "$2a$") && !strings.HasPrefix(h, "$2b$") && !strings.HasPrefix(h, "$2y$")):
+			add("%s: password_hash is not a hash that is taken: `godepot hash-password` prints one (a bcrypt hash is taken too)", who)
+		case cost < MinBcryptCost || cost > MaxBcryptCost:
+			add("%s: password_hash has the bcrypt cost %d: it is %d to %d", who, cost, MinBcryptCost, MaxBcryptCost)
+		}
+	}
 }
 
 func sortedKeys[V any](m map[string]V) []string {

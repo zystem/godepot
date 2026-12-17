@@ -31,33 +31,41 @@ func ParseRange(h string, size int64) (from, to int64, partial, ok bool) {
 	if !found {
 		return whole()
 	}
-	switch a {
-	case "":
-		n, err := strconv.ParseInt(b, 10, 64)
-		if err != nil || n <= 0 {
-			return 0, 0, false, false
-		}
-		if n > size {
-			n = size
-		}
-		return size - n, size - 1, true, true
-	default:
-		f, err := strconv.ParseInt(a, 10, 64)
-		if err != nil || f < 0 || f >= size {
-			return 0, 0, false, false
-		}
-		t := size - 1
-		if b != "" {
-			t, err = strconv.ParseInt(b, 10, 64)
-			if err != nil || t < f {
-				return 0, 0, false, false
-			}
-			if t > size-1 {
-				t = size - 1
-			}
-		}
-		return f, t, true, true
+	if a == "" {
+		return suffixRange(b, size)
 	}
+	return openRange(a, b, size)
+}
+
+// suffixRange is "bytes=-N": the last N bytes.
+func suffixRange(b string, size int64) (from, to int64, partial, ok bool) {
+	n, err := strconv.ParseInt(b, 10, 64)
+	if err != nil || n <= 0 {
+		return 0, 0, false, false
+	}
+	if n > size {
+		n = size
+	}
+	return size - n, size - 1, true, true
+}
+
+// openRange is "bytes=F-" and "bytes=F-T".
+func openRange(a, b string, size int64) (from, to int64, partial, ok bool) {
+	f, err := strconv.ParseInt(a, 10, 64)
+	if err != nil || f < 0 || f >= size {
+		return 0, 0, false, false
+	}
+	t := size - 1
+	if b != "" {
+		t, err = strconv.ParseInt(b, 10, 64)
+		if err != nil || t < f {
+			return 0, 0, false, false
+		}
+		if t > size-1 {
+			t = size - 1
+		}
+	}
+	return f, t, true, true
 }
 
 // Pause waits a little, longer after each try and never the same for two writers, so that writers of one path do not keep colliding.

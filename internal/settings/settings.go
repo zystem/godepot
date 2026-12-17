@@ -653,6 +653,20 @@ func (s *Settings) checkGroup(who string, r *Repo, add func(string, ...any)) {
 	if len(r.Members) == 0 {
 		add("%s: a group has members", who)
 	}
+	seen := s.checkMembers(who, r, add)
+	s.checkWriteTo(who, r, seen, add)
+	for _, c := range r.Claims {
+		if c == "" || strings.ContainsAny(c, "*? \t\n") {
+			add("%s: claims has %q: a prefix of names, with no wildcard", who, c)
+		}
+	}
+	if s.cycle(r.Name, map[string]bool{}) {
+		add("%s: the group holds itself through its members", who)
+	}
+}
+
+// checkMembers names the members that are wrong and returns the set of members.
+func (s *Settings) checkMembers(who string, r *Repo, add func(string, ...any)) map[string]bool {
 	seen := map[string]bool{}
 	for _, m := range r.Members {
 		mr := s.Repo(m)
@@ -668,22 +682,19 @@ func (s *Settings) checkGroup(who string, r *Repo, add func(string, ...any)) {
 		}
 		seen[m] = true
 	}
-	if r.WriteTo != "" {
-		w := s.Repo(r.WriteTo)
-		switch {
-		case !seen[r.WriteTo]:
-			add("%s: write_to %q is not a member", who, r.WriteTo)
-		case w != nil && w.Kind != "hosted":
-			add("%s: write_to %q is not hosted: only a hosted repository takes a write", who, r.WriteTo)
-		}
+	return seen
+}
+
+func (s *Settings) checkWriteTo(who string, r *Repo, seen map[string]bool, add func(string, ...any)) {
+	if r.WriteTo == "" {
+		return
 	}
-	for _, c := range r.Claims {
-		if c == "" || strings.ContainsAny(c, "*? \t\n") {
-			add("%s: claims has %q: a prefix of names, with no wildcard", who, c)
-		}
-	}
-	if s.cycle(r.Name, map[string]bool{}) {
-		add("%s: the group holds itself through its members", who)
+	w := s.Repo(r.WriteTo)
+	switch {
+	case !seen[r.WriteTo]:
+		add("%s: write_to %q is not a member", who, r.WriteTo)
+	case w != nil && w.Kind != "hosted":
+		add("%s: write_to %q is not hosted: only a hosted repository takes a write", who, r.WriteTo)
 	}
 }
 
