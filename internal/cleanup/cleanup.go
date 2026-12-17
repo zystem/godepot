@@ -100,7 +100,32 @@ func (e *Engine) Plan(ctx context.Context, repo *settings.Repo) (*Report, error)
 	if u == nil {
 		return nil, fmt.Errorf("the format %s has no cleanup", repo.Format)
 	}
-	rows, err := e.DB.Query(ctx, meta.S(`SELECT c.id, c.props, c.last_read, a.id, a.path, a.digest, a.size, a.created_at FROM components c JOIN assets a ON a.component_id = c.id WHERE c.repo = ?`, repo.Name))
+	units, err := e.loadUnits(ctx, repo.Name, u)
+	if err != nil {
+		return nil, err
+	}
+	rep := &Report{Repository: repo.Name, At: e.now().Unix(), Policy: *p, Considered: len(units), Remove: []Entry{}}
+	if p.RemoveOlderDays == nil {
+		rep.Note = "remove_older_days is not set: this policy removes nothing"
+	}
+	rank := rankUnits(units)
+	now := e.now().Unix()
+	remove := chooseRemoval(p, units, rank, now, rep)
+	var removedAssets []digest
+	for _, x := range remove {
+		rep.Remove = append(rep.Remove, Entry{Name: x.name, Version: x.version, Assets: x.assets, Bytes: x.bytes, AgeDays: int((now - x.created) / 86400), ids: x.ids})
+		rep.Bytes += x.bytes
+		removedAssets = append(removedAssets, x.digests...)
+	}
+	if rep.Freed, err = e.freed(ctx, removedAssets); err != nil {
+		return nil, err
+	}
+	return rep, nil
+}
+
+// loadUnits reads the files of the repository and groups them into versions, as the format tells them.
+func (e *Engine) loadUnits(ctx context.Context, repo string, u Unitor) (map[string]*unit, error) {
+	rows, err := e.DB.Query(ctx, meta.S(`SELECT c.id, c.props, c.last_read, a.id, a.path, a.digest, a.size, a.created_at FROM components c JOIN assets a ON a.component_id = c.id WHERE c.repo = ?`, repo))
 	if err != nil {
 		return nil, err
 	}
@@ -130,10 +155,11 @@ func (e *Engine) Plan(ctx context.Context, repo *settings.Repo) (*Report, error)
 		x.assets++
 		x.created = max(x.created, meta.Int(r[7]))
 	}
-	rep := &Report{Repository: repo.Name, At: e.now().Unix(), Policy: *p, Considered: len(units), Remove: []Entry{}}
-	if p.RemoveOlderDays == nil {
-		rep.Note = "remove_older_days is not set: this policy removes nothing"
-	}
+	return units, nil
+}
+
+// rankUnits numbers the versions of each name, the newest first (0 is the newest).
+func rankUnits(units map[string]*unit) map[*unit]int {
 	byName := map[string][]*unit{}
 	for _, x := range units {
 		byName[x.name] = append(byName[x.name], x)
@@ -150,7 +176,11 @@ func (e *Engine) Plan(ctx context.Context, repo *settings.Repo) (*Report, error)
 			rank[x] = i
 		}
 	}
-	now := e.now().Unix()
+	return rank
+}
+
+// chooseRemoval counts the versions that a keep rule holds (rep.Kept) and returns the ones the policy removes, oldest first.
+func chooseRemoval(p *settings.Cleanup, units map[string]*unit, rank map[*unit]int, now int64, rep *Report) []*unit {
 	today := now / 86400
 	var remove []*unit
 	for _, x := range units {
@@ -168,16 +198,7 @@ func (e *Engine) Plan(ctx context.Context, repo *settings.Repo) (*Report, error)
 		}
 		return remove[i].name+remove[i].version < remove[j].name+remove[j].version
 	})
-	var removedAssets []digest
-	for _, x := range remove {
-		rep.Remove = append(rep.Remove, Entry{Name: x.name, Version: x.version, Assets: x.assets, Bytes: x.bytes, AgeDays: int((now - x.created) / 86400), ids: x.ids})
-		rep.Bytes += x.bytes
-		removedAssets = append(removedAssets, x.digests...)
-	}
-	if rep.Freed, err = e.freed(ctx, removedAssets); err != nil {
-		return nil, err
-	}
-	return rep, nil
+	return remove
 }
 
 // keeps says whether a keep rule holds the version.
