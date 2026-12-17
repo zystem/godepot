@@ -91,7 +91,21 @@ func loadConfig(env func(string) string) (*Config, error) {
 		}
 	}
 	c := &Config{Store: "_default"}
-	var err error
+	loadBasics(env, c, add)
+	secretRead := loadSecrets(env, c, add)
+	checkAddresses(c, add)
+	if secretRead && c.SecretSealed == "" && len(c.Secret) < 16 {
+		add(errors.New("GODEPOT_BLOBGATE_SECRET (or GODEPOT_BLOBGATE_SECRET_FILE) is required, at least 16 characters: the secret of that tenant (or GODEPOT_BLOBGATE_SECRET_SEALED: the same, sealed by hsmgate)"))
+	}
+	loadNumbers(env, c, add)
+	if len(errs) > 0 {
+		return nil, errors.Join(errs...)
+	}
+	return c, nil
+}
+
+// loadBasics reads the names of the places, the seal mode and the certificate files.
+func loadBasics(env func(string) string, c *Config, add func(error)) {
 	c.RqliteURL = env("GODEPOT_RQLITE_URL")
 	c.BlobgateURL = env("GODEPOT_BLOBGATE_URL")
 	c.Tenant = env("GODEPOT_BLOBGATE_TENANT")
@@ -111,15 +125,24 @@ func loadConfig(env func(string) string) (*Config, error) {
 	if s := env("GODEPOT_BLOBGATE_STORE"); s != "" {
 		c.Store = s
 	}
+}
+
+// loadSecrets reads the secret of the tenant and the settings of hsmgate. It says whether both secrets could be read.
+func loadSecrets(env func(string) string, c *Config, add func(error)) bool {
+	var err, serr error
 	c.Secret, err = secret.Read(env, "GODEPOT_BLOBGATE_SECRET")
 	add(err)
-	var serr error
 	c.SecretSealed, serr = secret.Read(env, "GODEPOT_BLOBGATE_SECRET_SEALED")
 	add(serr)
 	if c.SecretSealed != "" && c.Secret != "" {
 		add(errors.New("GODEPOT_BLOBGATE_SECRET and GODEPOT_BLOBGATE_SECRET_SEALED are both given: say which one is meant, and take the other out"))
 	}
 	c.Hsmgate = loadHsmgate(env, c.SealMode == "hsmgate-rows" || c.SecretSealed != "", add)
+	return err == nil && serr == nil
+}
+
+// checkAddresses wants the two addresses and the tenant.
+func checkAddresses(c *Config, add func(error)) {
 	for _, u := range []struct{ name, v string }{{"GODEPOT_RQLITE_URL", c.RqliteURL}, {"GODEPOT_BLOBGATE_URL", c.BlobgateURL}} {
 		if u.v == "" {
 			add(fmt.Errorf("%s is required", u.name))
@@ -130,9 +153,10 @@ func loadConfig(env func(string) string) (*Config, error) {
 	if c.Tenant == "" {
 		add(errors.New("GODEPOT_BLOBGATE_TENANT is required: the name of the tenant of blobgate that godepot writes as"))
 	}
-	if err == nil && serr == nil && c.SecretSealed == "" && len(c.Secret) < 16 {
-		add(errors.New("GODEPOT_BLOBGATE_SECRET (or GODEPOT_BLOBGATE_SECRET_FILE) is required, at least 16 characters: the secret of that tenant (or GODEPOT_BLOBGATE_SECRET_SEALED: the same, sealed by hsmgate)"))
-	}
+}
+
+// loadNumbers reads the ports and the times.
+func loadNumbers(env func(string) string, c *Config, add func(error)) {
 	num := func(name string, def, min int) int {
 		n, err := number(env, name, def, min)
 		add(err)
@@ -152,8 +176,4 @@ func loadConfig(env func(string) string) (*Config, error) {
 	if c.LeaseTTL > 0 && c.CollectEvery > 0 && c.LeaseTTL < 2*c.CollectEvery {
 		add(fmt.Errorf("GODEPOT_LEASE_SECONDS (%d) is less than twice GODEPOT_COLLECT_SECONDS (%d): the lease would run out between two renewals", c.LeaseTTL/time.Second, c.CollectEvery/time.Second))
 	}
-	if len(errs) > 0 {
-		return nil, errors.Join(errs...)
-	}
-	return c, nil
 }
