@@ -303,41 +303,13 @@ func (h *OCI) check(mt string, m *manifest) (blobs, children []string, why strin
 		return nil, nil, fmt.Sprintf("a manifest names at most %d layers or manifests", maxEntries)
 	}
 	seen := map[string]bool{}
-	add := func(list *[]string, d descriptor) string {
-		hex, ok := ValidDigest(d.Digest)
-		if !ok {
-			return "a descriptor has a digest that is not sha256: and 64 hex digits: " + d.Digest
-		}
-		if d.Size < 0 {
-			return "a descriptor has a size below 0"
-		}
-		if !seen[hex] {
-			seen[hex] = true
-			*list = append(*list, hex)
-		}
-		return ""
-	}
 	if isImage(mt) {
-		if m.Config == nil {
-			return nil, nil, "an image manifest has a config"
-		}
-		if why := add(&blobs, *m.Config); why != "" {
-			return nil, nil, why
-		}
-		for _, l := range m.Layers {
-			if len(l.Digest) > 0 && (strings.Contains(l.MediaType, "foreign") || strings.Contains(l.MediaType, "nondistributable")) {
-				continue // a layer that is kept elsewhere
-			}
-			if why := add(&blobs, l); why != "" {
-				return nil, nil, why
-			}
-		}
+		blobs, why = imageBlobs(m, seen)
 	} else {
-		for _, c := range m.Manifests {
-			if why := add(&children, c); why != "" {
-				return nil, nil, why
-			}
-		}
+		children, why = indexChildren(m, seen)
+	}
+	if why != "" {
+		return nil, nil, why
 	}
 	if m.Subject != nil {
 		if _, ok := ValidDigest(m.Subject.Digest); !ok {
@@ -345,6 +317,51 @@ func (h *OCI) check(mt string, m *manifest) (blobs, children []string, why strin
 		}
 	}
 	return blobs, children, ""
+}
+
+// addDescriptor adds the digest of a descriptor to the list (once), or says what is wrong with it.
+func addDescriptor(list []string, seen map[string]bool, d descriptor) ([]string, string) {
+	hex, ok := ValidDigest(d.Digest)
+	if !ok {
+		return list, "a descriptor has a digest that is not sha256: and 64 hex digits: " + d.Digest
+	}
+	if d.Size < 0 {
+		return list, "a descriptor has a size below 0"
+	}
+	if !seen[hex] {
+		seen[hex] = true
+		list = append(list, hex)
+	}
+	return list, ""
+}
+
+// imageBlobs lists the config and the layers of an image manifest.
+func imageBlobs(m *manifest, seen map[string]bool) (blobs []string, why string) {
+	if m.Config == nil {
+		return nil, "an image manifest has a config"
+	}
+	if blobs, why = addDescriptor(blobs, seen, *m.Config); why != "" {
+		return nil, why
+	}
+	for _, l := range m.Layers {
+		if len(l.Digest) > 0 && (strings.Contains(l.MediaType, "foreign") || strings.Contains(l.MediaType, "nondistributable")) {
+			continue // a layer that is kept elsewhere
+		}
+		if blobs, why = addDescriptor(blobs, seen, l); why != "" {
+			return nil, why
+		}
+	}
+	return blobs, ""
+}
+
+// indexChildren lists the manifests of an index.
+func indexChildren(m *manifest, seen map[string]bool) (children []string, why string) {
+	for _, c := range m.Manifests {
+		if children, why = addDescriptor(children, seen, c); why != "" {
+			return nil, why
+		}
+	}
+	return children, ""
 }
 
 // missing names the first blob or manifest that the name does not have ("" when it has all).
