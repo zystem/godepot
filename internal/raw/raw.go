@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"hash"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -448,20 +449,7 @@ func (h *Raw) get(w http.ResponseWriter, r *http.Request, q format.Request) {
 	}
 	etag := `"` + a.digest + `"`
 	hd := w.Header()
-	hd.Set("ETag", etag)
-	hd.Set("X-Checksum-Sha256", a.digest)
-	hd.Set("Accept-Ranges", "bytes")
-	ct := a.contentType
-	if ct == "" {
-		ct = "application/octet-stream"
-	}
-	hd.Set("Content-Type", ct)
-	// Files that users upload are never run as a page by a browser (docs/spec.md, O8).
-	hd.Set("X-Content-Type-Options", "nosniff")
-	hd.Set("Content-Security-Policy", "sandbox")
-	for k, v := range a.props {
-		hd.Set(propHeader+k, v)
-	}
+	setFileHeaders(hd, a, etag)
 	if inm := r.Header.Get("If-None-Match"); inm != "" && (inm == "*" || strings.Contains(inm, etag)) {
 		w.WriteHeader(http.StatusNotModified)
 		return
@@ -492,6 +480,29 @@ func (h *Raw) get(w http.ResponseWriter, r *http.Request, q format.Request) {
 		w.WriteHeader(code)
 		return
 	}
+	h.send(w, r, a, code, from, to)
+}
+
+// setFileHeaders sets the headers that say what the file is: its sum, type and properties. A file that a user uploaded is never run as a page by a browser (docs/spec.md, O8).
+func setFileHeaders(hd http.Header, a *asset, etag string) {
+	hd.Set("ETag", etag)
+	hd.Set("X-Checksum-Sha256", a.digest)
+	hd.Set("Accept-Ranges", "bytes")
+	ct := a.contentType
+	if ct == "" {
+		ct = "application/octet-stream"
+	}
+	hd.Set("Content-Type", ct)
+	hd.Set("X-Content-Type-Options", "nosniff")
+	hd.Set("Content-Security-Policy", "sandbox")
+	for k, v := range a.props {
+		hd.Set(propHeader+k, v)
+	}
+}
+
+// send copies the bytes from..to of the file to the client, when the downloads that go on at once allow it.
+func (h *Raw) send(w http.ResponseWriter, r *http.Request, a *asset, code int, from, to int64) {
+	hd := w.Header()
 	release, ok := h.Downloads.Acquire(r.Context())
 	if !ok {
 		h.count(h.Refused, "busy")
@@ -576,64 +587,79 @@ func (h *Raw) list(w http.ResponseWriter, r *http.Request, q format.Request) {
 	if !q.Authorize(w, auth.Read, prefix) {
 		return
 	}
-	qs := r.URL.Query()
-	limit := 1000
+	sql, args, limit, why := listQuery(r.URL.Query(), q.Repo.Name, prefix)
+	if why != "" {
+		fail(w, http.StatusBadRequest, why, nil)
+		return
+	}
+	rows, err := h.DB.Query(r.Context(), meta.S(sql, args...))
+	if err != nil {
+		h.unavailable(w, err)
+		return
+	}
+	if r.Method == http.MethodHead {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	reply(w, http.StatusOK, listed(rows, limit))
+}
+
+// listQuery makes the query of a listing from the parameters of the address: the files below the prefix, after a path, with a property. why is what is wrong with the parameters.
+func listQuery(qs url.Values, repo, prefix string) (sql string, args []any, limit int, why string) {
+	limit = 1000
 	if s := qs.Get("limit"); s != "" {
 		n, err := strconv.Atoi(s)
 		if err != nil || n < 1 || n > 10000 {
-			fail(w, http.StatusBadRequest, "limit is a number from 1 to 10000", nil)
-			return
+			return "", nil, 0, "limit is a number from 1 to 10000"
 		}
 		limit = n
 	}
-	sql := `SELECT a.path, a.size, a.digest, a.content_type, a.created_at, c.props FROM assets a JOIN components c ON c.id = a.component_id
+	sql = `SELECT a.path, a.size, a.digest, a.content_type, a.created_at, c.props FROM assets a JOIN components c ON c.id = a.component_id
 		WHERE a.repo = ? AND substr(a.path, 1, ?) = ? AND a.path > ?`
-	args := []any{q.Repo.Name, len(prefix), prefix, qs.Get("after")}
+	args = []any{repo, len(prefix), prefix, qs.Get("after")}
 	if p := qs.Get("property"); p != "" {
 		k, v, ok := strings.Cut(p, ":")
 		if !ok || !propKeyRE.MatchString(k) {
-			fail(w, http.StatusBadRequest, "property is name:value", nil)
-			return
+			return "", nil, 0, "property is name:value"
 		}
 		sql += ` AND json_extract(c.props, ?) = ?`
 		args = append(args, `$."`+k+`"`, v)
 	}
 	sql += ` ORDER BY a.path LIMIT ?`
 	args = append(args, limit+1)
-	rows, err := h.DB.Query(r.Context(), meta.S(sql, args...))
-	if err != nil {
-		h.unavailable(w, err)
-		return
-	}
-	type item struct {
-		Path        string            `json:"path"`
-		Size        int64             `json:"size"`
-		SHA256      string            `json:"sha256"`
-		ContentType string            `json:"content_type,omitempty"`
-		Created     int64             `json:"created_at"`
-		Properties  map[string]string `json:"properties,omitempty"`
-	}
-	out := struct {
-		Items []item `json:"items"`
-		Next  string `json:"next,omitempty"`
-	}{Items: []item{}}
+	return sql, args, limit, ""
+}
+
+type listItem struct {
+	Path        string            `json:"path"`
+	Size        int64             `json:"size"`
+	SHA256      string            `json:"sha256"`
+	ContentType string            `json:"content_type,omitempty"`
+	Created     int64             `json:"created_at"`
+	Properties  map[string]string `json:"properties,omitempty"`
+}
+
+type listing struct {
+	Items []listItem `json:"items"`
+	Next  string     `json:"next,omitempty"`
+}
+
+// listed makes the answer of a listing from the rows, which hold one more than the limit when there is a next page.
+func listed(rows meta.Rows, limit int) listing {
+	out := listing{Items: []listItem{}}
 	for i, row := range rows {
 		if i == limit {
 			out.Next = out.Items[len(out.Items)-1].Path
 			break
 		}
-		it := item{Path: meta.Str(row[0]), Size: meta.Int(row[1]), SHA256: meta.Str(row[2]), ContentType: meta.Str(row[3]), Created: meta.Int(row[4])}
+		it := listItem{Path: meta.Str(row[0]), Size: meta.Int(row[1]), SHA256: meta.Str(row[2]), ContentType: meta.Str(row[3]), Created: meta.Int(row[4])}
 		_ = json.Unmarshal([]byte(meta.Str(row[5])), &it.Properties)
 		if len(it.Properties) == 0 {
 			it.Properties = nil
 		}
 		out.Items = append(out.Items, it)
 	}
-	if r.Method == http.MethodHead {
-		w.WriteHeader(http.StatusOK)
-		return
-	}
-	reply(w, http.StatusOK, out)
+	return out
 }
 
 // Has says whether the repository holds the name of the path (or, for a proxy, can get it): what a group asks of each member.
