@@ -178,8 +178,32 @@ func (l *Layer) Ingest(ctx context.Context, r io.Reader, want string) (*Upload, 
 		return nil, ErrDigest
 	}
 
-	// Claim: the upload holds the digest. If no blob has it, a row is made whose bytes are not there yet ('incoming'); nothing else can hold or read such a row.
-	// Sent twice, the list changes nothing the second time.
+	gone, err := l.claim(ctx, up)
+	if gone {
+		ok = true // nothing is left to abandon
+	}
+	if err != nil {
+		return nil, err
+	}
+	l.at("ingest:claim")
+
+	if err := l.linkIncoming(ctx, up); err != nil {
+		return nil, err
+	}
+
+	// The blob has the bytes; the copy under the upload's key is not needed. The row of the upload stays: it is what holds the blob.
+	if err := l.bury(ctx, up.key); err != nil {
+		return nil, err
+	}
+	up.gone = true
+	l.at("ingest:unstaged")
+	ok = true
+	return up, nil
+}
+
+// claim makes the upload hold its digest. If no blob has it, a row is made whose bytes are not there yet ('incoming'); nothing else can hold or read such a row. Sent twice, the list changes nothing
+// the second time. gone is true when nothing is left to abandon (the sweep took the upload).
+func (l *Layer) claim(ctx context.Context, up *Upload) (gone bool, err error) {
 	_, err = l.DB.Exec(ctx,
 		meta.Guard(whyUploadGone, `SELECT 1 FROM uploads WHERE id = ?`, up.ID),
 		meta.S(`INSERT INTO blobs (digest, size, key, state, unref_since) VALUES (?, ?, ?, 'incoming', NULL) ON CONFLICT (digest) DO NOTHING`, up.Digest, up.Size, blobKey(up.Digest)),
@@ -191,47 +215,39 @@ func (l *Layer) Ingest(ctx context.Context, r io.Reader, want string) (*Upload, 
 	case why == whyUploadGone:
 		// The sweep took the upload while its bytes were still coming. The key is ours alone (its name is random), and the sweep's delete may have come before our last byte: delete it again.
 		_ = l.Store.Delete(ctx, up.key)
-		ok = true // nothing is left to abandon
-		return nil, ErrExpired
+		return true, ErrExpired
 	case why == whySizeDiffers:
-		return nil, fmt.Errorf("a blob with the digest %s has another size than these %d bytes: the store or the database is damaged", up.Digest, up.Size)
-	case err != nil:
-		return nil, err
+		return false, fmt.Errorf("a blob with the digest %s has another size than these %d bytes: the store or the database is damaged", up.Digest, up.Size)
 	}
-	l.at("ingest:claim")
+	return false, err
+}
 
+// linkIncoming gives a blob whose row says 'incoming' its bytes: the upload links its own.
+func (l *Layer) linkIncoming(ctx context.Context, up *Upload) error {
 	// The row cannot go while the upload holds it, so what is read here stays true.
 	rows, err := l.DB.Query(ctx, meta.S(`SELECT key, state FROM blobs WHERE digest = ?`, up.Digest))
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if len(rows) != 1 {
-		return nil, fmt.Errorf("the blob %s that the upload holds is not in the database", up.Digest)
+		return fmt.Errorf("the blob %s that the upload holds is not in the database", up.Digest)
 	}
 	if key := meta.Str(rows[0][0]); meta.Str(rows[0][1]) == "incoming" {
 		// Whoever made the row may have died before the bytes were linked, so every upload that finds the row incoming links its own bytes; doing it twice is the same as once.
 		linked, err := l.Store.Link(ctx, key, up.Digest, up.Size)
 		if err != nil {
-			return nil, fmt.Errorf("linking the blob: %w", err)
+			return fmt.Errorf("linking the blob: %w", err)
 		}
 		if !linked {
-			return nil, ErrNotLinked
+			return ErrNotLinked
 		}
 		l.at("ingest:link")
 		if _, err := l.DB.Exec(ctx, meta.S(`UPDATE blobs SET state = 'live' WHERE digest = ? AND key = ? AND state = 'incoming'`, up.Digest, key)); err != nil {
-			return nil, err
+			return err
 		}
 		l.at("ingest:live")
 	}
-
-	// The blob has the bytes; the copy under the upload's key is not needed. The row of the upload stays: it is what holds the blob.
-	if err := l.bury(ctx, up.key); err != nil {
-		return nil, err
-	}
-	up.gone = true
-	l.at("ingest:unstaged")
-	ok = true
-	return up, nil
+	return nil
 }
 
 // Hold makes the statements with which an owner takes the blobs, for the caller's own Exec. The list is refused with WhyBlobNotLive when one of the blobs is not there (it was never pushed, or it was
