@@ -3,10 +3,12 @@ package pypi
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"mime"
+	"mime/multipart"
 	"net/http"
 	"strings"
 
@@ -37,150 +39,209 @@ func (p *PyPI) upload(w http.ResponseWriter, r *http.Request, q format.Request) 
 	}
 	ctx := r.Context()
 	body := http.MaxBytesReader(w, r.Body, MaxUpload)
-	mr := newMultipart(body, params["boundary"])
-	fields := map[string]string{}
-	var (
-		filename string
-		fi       file
-		path     string
-		up       = (*upload)(nil)
-	)
-	abandon := func() {
-		if up != nil {
-			_ = p.Blobs.Abandon(ctx, up.u)
-		}
+	f, ok := p.readForm(w, ctx, q, newMultipart(body, params["boundary"]))
+	if !ok {
+		return
 	}
+	bad := func(msg string) {
+		f.abandon(ctx, p)
+		reply(w, http.StatusBadRequest, msg)
+	}
+	if msg := checkForm(f); msg != "" {
+		bad(msg)
+		return
+	}
+	props := formProps(f)
+	var metadata []byte
+	if f.fi.wheel {
+		md, msg := wheelProps(r, p, f, props)
+		if msg != "" {
+			bad(msg)
+			return
+		}
+		metadata = md
+	}
+	p.finishUpload(w, ctx, q, f, metadata, props)
+}
+
+// uploadForm is what is read of the form of an upload: its fields, and the file that was ingested (its name, its parts, its address, the upload that holds its bytes).
+type uploadForm struct {
+	fields map[string]string
+	fi     file
+	path   string
+	up     *upload
+}
+
+// abandon gives up the upload of the file, if there is one.
+func (f *uploadForm) abandon(ctx context.Context, p *PyPI) {
+	if f.up != nil {
+		_ = p.Blobs.Abandon(ctx, f.up.u)
+	}
+}
+
+// readForm reads the whole form: the file is ingested as it comes, the fields are kept. It answers and says false when the form cannot be taken.
+func (p *PyPI) readForm(w http.ResponseWriter, ctx context.Context, q format.Request, mr *multipart.Reader) (*uploadForm, bool) {
+	f := &uploadForm{fields: map[string]string{}}
 	for {
 		part, err := mr.NextPart()
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			abandon()
+			f.abandon(ctx, p)
 			if strings.Contains(err.Error(), "too large") {
 				reply(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("an upload is at most %d bytes", MaxUpload))
-				return
+				return nil, false
 			}
 			reply(w, http.StatusBadRequest, "the form could not be read")
-			return
+			return nil, false
 		}
 		if part.FormName() == "content" && part.FileName() != "" {
-			if up != nil {
-				abandon()
-				reply(w, http.StatusBadRequest, "one file to an upload")
-				return
+			if !p.formFile(w, ctx, q, f, part) {
+				return nil, false
 			}
-			filename = part.FileName()
-			var ok bool
-			if fi, ok = parseFilename(filename); !ok {
-				reply(w, http.StatusBadRequest, "the file name is not that of a wheel (name-version-python-abi-platform.whl) or a source distribution (name-version.tar.gz or .zip)")
-				return
-			}
-			path = "files/" + fi.project + "/" + filename
-			// The file is let in only when the account may write it: this is known before the first byte is read.
-			if !q.Authorize(w, auth.Write, path) {
-				return
-			}
-			u, err := p.Blobs.Ingest(ctx, part, "")
-			if err != nil {
-				var tooBig *http.MaxBytesError
-				if errors.As(err, &tooBig) {
-					reply(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("an upload is at most %d bytes", MaxUpload))
-					return
-				}
-				p.unavailable(w)
-				return
-			}
-			up = &upload{u: u}
 			continue
 		}
-		if len(fields) >= maxFields {
-			abandon()
-			reply(w, http.StatusBadRequest, "too many fields")
-			return
+		if !p.formField(w, ctx, f, part) {
+			return nil, false
 		}
-		b, _ := io.ReadAll(io.LimitReader(part, maxField+1))
-		if len(b) > maxField {
-			abandon()
-			reply(w, http.StatusBadRequest, "a field is too long")
-			return
-		}
-		fields[part.FormName()] = string(b)
 	}
-	if up == nil {
+	if f.up == nil {
 		reply(w, http.StatusBadRequest, "no file: the part \"content\" is the file")
-		return
+		return nil, false
 	}
-	bad := func(msg string) {
-		abandon()
-		reply(w, http.StatusBadRequest, msg)
+	return f, true
+}
+
+// formFile takes the part "content": the file name is checked, the account must be allowed to write the file, and the bytes are ingested. It answers and says false when it cannot.
+func (p *PyPI) formFile(w http.ResponseWriter, ctx context.Context, q format.Request, f *uploadForm, part *multipart.Part) bool {
+	if f.up != nil {
+		f.abandon(ctx, p)
+		reply(w, http.StatusBadRequest, "one file to an upload")
+		return false
 	}
+	filename := part.FileName()
+	var ok bool
+	if f.fi, ok = parseFilename(filename); !ok {
+		reply(w, http.StatusBadRequest, "the file name is not that of a wheel (name-version-python-abi-platform.whl) or a source distribution (name-version.tar.gz or .zip)")
+		return false
+	}
+	f.path = "files/" + f.fi.project + "/" + filename
+	// The file is let in only when the account may write it: this is known before the first byte is read.
+	if !q.Authorize(w, auth.Write, f.path) {
+		return false
+	}
+	u, err := p.Blobs.Ingest(ctx, part, "")
+	if err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			reply(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("an upload is at most %d bytes", MaxUpload))
+			return false
+		}
+		p.unavailable(w)
+		return false
+	}
+	f.up = &upload{u: u}
+	return true
+}
+
+// formField keeps one field of the form, within the limits of the number and the length of fields. It answers and says false when a limit is passed.
+func (p *PyPI) formField(w http.ResponseWriter, ctx context.Context, f *uploadForm, part *multipart.Part) bool {
+	if len(f.fields) >= maxFields {
+		f.abandon(ctx, p)
+		reply(w, http.StatusBadRequest, "too many fields")
+		return false
+	}
+	b, _ := io.ReadAll(io.LimitReader(part, maxField+1))
+	if len(b) > maxField {
+		f.abandon(ctx, p)
+		reply(w, http.StatusBadRequest, "a field is too long")
+		return false
+	}
+	f.fields[part.FormName()] = string(b)
+	return true
+}
+
+// checkForm says why the fields do not fit the file ("" when they do): the action, the name, the version and the digest.
+func checkForm(f *uploadForm) string {
+	fields, fi := f.fields, f.fi
 	if a := fields[":action"]; a != "" && a != "file_upload" {
-		bad("the action " + a + " is not taken: only file_upload")
-		return
+		return "the action " + a + " is not taken: only file_upload"
 	}
 	if n := fields["name"]; n == "" || normalize(n) != fi.project {
-		bad(fmt.Sprintf("the name %q is not the project of the file name (%s)", fields["name"], fi.project))
-		return
+		return fmt.Sprintf("the name %q is not the project of the file name (%s)", fields["name"], fi.project)
 	}
 	if !sameVersion(fields["version"], fi.version) {
-		bad(fmt.Sprintf("the version %q is not that of the file name (%s)", fields["version"], fi.version))
-		return
+		return fmt.Sprintf("the version %q is not that of the file name (%s)", fields["version"], fi.version)
 	}
-	if d := strings.ToLower(fields["sha256_digest"]); d != "" && d != up.u.Digest {
-		bad("the sha256_digest is not that of the bytes")
-		return
+	if d := strings.ToLower(fields["sha256_digest"]); d != "" && d != f.up.u.Digest {
+		return "the sha256_digest is not that of the bytes"
 	}
-	props := map[string]string{"name": fi.project, "version": fi.version}
-	if rp := fields["requires_python"]; rp != "" && len(rp) <= 256 {
+	return ""
+}
+
+// formProps are the properties that the file is kept with, from the form.
+func formProps(f *uploadForm) map[string]string {
+	props := map[string]string{"name": f.fi.project, "version": f.fi.version}
+	if rp := f.fields["requires_python"]; rp != "" && len(rp) <= 256 {
 		props["requires_python"] = rp
 	}
-	var metadata []byte
-	if fi.wheel {
-		md, err := wheelMetadata(r, p, up.u.Digest, up.u.Size)
-		if err != nil {
-			bad(err.Error())
-			return
-		}
-		metadata = md
-		h := parseHeaders(md)
-		if normalize(h["name"]) != fi.project || !sameVersion(h["version"], fi.version) {
-			bad(fmt.Sprintf("the METADATA of the wheel names %q %q, the file name %q %q", h["name"], h["version"], fi.project, fi.version))
-			return
-		}
-		if rp := h["requires-python"]; rp != "" && len(rp) <= 256 {
-			props["requires_python"] = rp
-		}
+	return props
+}
+
+// wheelProps reads the METADATA of a wheel, checks that it names the file, and takes its requires-python into props. msg is the reason when it cannot be taken.
+func wheelProps(r *http.Request, p *PyPI, f *uploadForm, props map[string]string) (metadata []byte, msg string) {
+	md, err := wheelMetadata(r, p, f.up.u.Digest, f.up.u.Size)
+	if err != nil {
+		return nil, err.Error()
 	}
-	// The same bytes again is fine and changes nothing; other bytes under a file name are refused (docs/spec.md, R4): the hash in a lock file must stay true.
-	if have, found, err := p.Lookup(ctx, q.Repo.Name, path); err != nil {
-		abandon()
+	h := parseHeaders(md)
+	if normalize(h["name"]) != f.fi.project || !sameVersion(h["version"], f.fi.version) {
+		return nil, fmt.Sprintf("the METADATA of the wheel names %q %q, the file name %q %q", h["name"], h["version"], f.fi.project, f.fi.version)
+	}
+	if rp := h["requires-python"]; rp != "" && len(rp) <= 256 {
+		props["requires_python"] = rp
+	}
+	return md, ""
+}
+
+// finishUpload keeps the file, and the METADATA of a wheel next to it. The same bytes again is fine and changes nothing; other bytes under a file name are refused (docs/spec.md, R4): the hash in a
+// lock file must stay true.
+func (p *PyPI) finishUpload(w http.ResponseWriter, ctx context.Context, q format.Request, f *uploadForm, metadata []byte, props map[string]string) {
+	if have, found, err := p.Lookup(ctx, q.Repo.Name, f.path); err != nil {
+		f.abandon(ctx, p)
 		p.unavailable(w)
 		return
 	} else if found {
-		abandon()
-		if have == up.u.Digest {
+		f.abandon(ctx, p)
+		if have == f.up.u.Digest {
 			reply(w, http.StatusOK, "the file is there with these bytes")
 		} else {
 			reply(w, http.StatusConflict, "this file name is taken by other bytes; a file is not overwritten: publish a new version")
 		}
 		return
 	}
-	if metadata != nil {
-		in, err := p.Blobs.Ingest(ctx, bytes.NewReader(metadata), "")
-		if err != nil {
-			abandon()
-			p.unavailable(w)
-			return
-		}
-		qq := &quiet{h: http.Header{}, code: 200}
-		p.Commit(qq, ctx, q, path+".metadata", in, "text/plain; charset=utf-8", "{}")
-		if qq.code >= 500 {
-			abandon()
-			p.unavailable(w)
-			return
-		}
+	if metadata != nil && !p.putMetadata(ctx, q, f.path+".metadata", metadata) {
+		f.abandon(ctx, p)
+		p.unavailable(w)
+		return
 	}
+	p.Commit(w, ctx, q, f.path, f.up.u, "application/octet-stream", propsJSON(props))
+}
+
+// putMetadata keeps the METADATA of a wheel as a file of its own. It says false when it could not.
+func (p *PyPI) putMetadata(ctx context.Context, q format.Request, path string, metadata []byte) bool {
+	in, err := p.Blobs.Ingest(ctx, bytes.NewReader(metadata), "")
+	if err != nil {
+		return false
+	}
+	qq := &quiet{h: http.Header{}, code: 200}
+	p.Commit(qq, ctx, q, path, in, "text/plain; charset=utf-8", "{}")
+	return qq.code < 500
+}
+
+// propsJSON writes the properties as a JSON object, the keys in the same order always.
+func propsJSON(props map[string]string) string {
 	pj := "{"
 	first := true
 	for _, k := range []string{"name", "version", "requires_python"} {
@@ -192,8 +253,7 @@ func (p *PyPI) upload(w http.ResponseWriter, r *http.Request, q format.Request) 
 			pj += fmt.Sprintf("%q:%q", k, v)
 		}
 	}
-	pj += "}"
-	p.Commit(w, ctx, q, path, up.u, "application/octet-stream", pj)
+	return pj + "}"
 }
 
 // sameVersion compares the version of a form or a METADATA with that of a file name: a file name has "_" where a version may have "-", and case does not matter.
