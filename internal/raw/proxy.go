@@ -337,55 +337,18 @@ func (h *Raw) fetch(w http.ResponseWriter, r *http.Request, q format.Request, cl
 	// The fetch is not the client's: if the client goes away it goes on, for the cache and for the ones that wait.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), format.FetchTimeout)
 	defer cancel()
-	hd := http.Header{}
-	if old != nil && old.etag != "" {
-		hd.Set("If-None-Match", old.etag)
+	from, err, done := h.fetchSource(ctx, w, r, q, old)
+	if done {
+		return err, false
 	}
-	from := &Source{Path: path}
-	if h.Layout != nil && h.Layout.Source != nil {
-		var err error
-		if from, err = h.Layout.Source(ctx, h, q, path); err != nil {
-			if errors.Is(err, ErrNoSource) {
-				fail(w, http.StatusNotFound, "no such file", nil)
-				return errMissing, false
-			}
-			h.upstreamError(w, r, q, old, err)
-			return err, false
-		}
-	}
-	for k, v := range from.Header {
-		hd[k] = v
-	}
-	var resp *http.Response
-	var err error
-	if from.URL != "" {
-		resp, err = cl.DoURL(ctx, http.MethodGet, from.URL, hd)
-	} else {
-		resp, err = cl.Do(ctx, http.MethodGet, "/"+escape(from.Path), hd)
-	}
+	resp, err := h.fetchAsk(ctx, cl, old, from)
 	if err != nil {
 		h.upstreamError(w, r, q, old, err)
 		return err, false
 	}
 	defer func() { _ = resp.Body.Close() }() // read side: a failed close loses nothing
-	switch resp.StatusCode {
-	case http.StatusNotModified:
-		h.touch(ctx, old)
-		h.get(w, r, q)
-		return nil, false
-	case http.StatusNotFound, http.StatusGone, http.StatusUnauthorized, http.StatusForbidden:
-		if old != nil { // the upstream dropped what we have: what we have is kept
-			h.touch(ctx, old)
-			h.get(w, r, q)
-			return nil, false
-		}
-		cl.Miss(ctx, "raw:"+path)
-		fail(w, http.StatusNotFound, "no such file", nil)
-		return errMissing, false
-	case http.StatusOK:
-	default:
-		fail(w, http.StatusBadGateway, fmt.Sprintf("the upstream answered %d", resp.StatusCode), nil)
-		return fmt.Errorf("the upstream answered %d", resp.StatusCode), false
+	if err, done := h.fetchStatus(ctx, w, r, q, cl, old, resp); done {
+		return err, false
 	}
 	want := strings.ToLower(resp.Header.Get("X-Checksum-Sha256"))
 	if from.SHA256 != "" {
@@ -398,23 +361,7 @@ func (h *Raw) fetch(w http.ResponseWriter, r *http.Request, q format.Request, cl
 	src := &format.ReadErr{R: resp.Body}
 
 	if old != nil && q.Repo.Upstream.Immutable(path) {
-		// P5: a file that cannot change. Its bytes are read to see whether they are the same; the cached bytes stay either way.
-		up, err := h.Blobs.Ingest(ctx, src, want)
-		if err != nil {
-			h.fetchFailed(ctx, cl, src, err)
-			h.upstreamError(w, r, q, old, &upstream.FailError{Err: err})
-			return err, false
-		}
-		_ = h.Blobs.Abandon(ctx, up)
-		if up.Digest != old.digest {
-			if h.Up != nil {
-				h.Up.Changed(q.Repo.Name)
-			}
-			h.Audit.Record(ctx, h.event(q, "upstream_changed", path, audit.Refused, fmt.Sprintf("the upstream gave %s for a file that cannot change; the cached %s stays", up.Digest, old.digest)))
-		}
-		h.touch(ctx, old)
-		h.get(w, r, q)
-		return nil, false
+		return h.fetchImmutable(ctx, w, r, q, cl, old, src, want), false
 	}
 
 	release, ok := h.Downloads.Acquire(ctx)
@@ -427,11 +374,102 @@ func (h *Raw) fetch(w http.ResponseWriter, r *http.Request, q format.Request, cl
 	h.setActive()
 	defer func() { release(); h.setActive() }()
 
-	ct := resp.Header.Get("Content-Type")
+	ct := fetchHeaders(w.Header(), resp)
+	tee := format.NewTee(w, h.Rate.Get(), func() { w.WriteHeader(http.StatusOK) })
+	body, checks := fetchChecks(q, from, src)
+	up, err := format.Through(ctx, h.Blobs, body, want, tee, checks...)
+	if err != nil {
+		return h.fetchEnded(ctx, w, q, cl, src, tee, err)
+	}
+	if err := h.commitFetched(ctx, q, path, up, ct, etag, old); err != nil {
+		_ = h.Blobs.Abandon(ctx, up) // not cached; the client has its bytes
+	}
+	return nil, false
+}
+
+// fetchSource says where the file is asked for: the path itself, or what the layout of the repository names. When it answers the client (no such file, or the layout failed) it says done, with what
+// the ones that wait are told.
+func (h *Raw) fetchSource(ctx context.Context, w http.ResponseWriter, r *http.Request, q format.Request, old *asset) (from *Source, ferr error, done bool) {
+	from = &Source{Path: q.Path}
+	if h.Layout == nil || h.Layout.Source == nil {
+		return from, nil, false
+	}
+	from, err := h.Layout.Source(ctx, h, q, q.Path)
+	if err != nil {
+		if errors.Is(err, ErrNoSource) {
+			fail(w, http.StatusNotFound, "no such file", nil)
+			return nil, errMissing, true
+		}
+		h.upstreamError(w, r, q, old, err)
+		return nil, err, true
+	}
+	return from, nil, false
+}
+
+// fetchAsk sends the GET to the upstream, with the ETag of what is cached and the headers the source wants.
+func (h *Raw) fetchAsk(ctx context.Context, cl *upstream.Client, old *asset, from *Source) (*http.Response, error) {
+	hd := http.Header{}
+	if old != nil && old.etag != "" {
+		hd.Set("If-None-Match", old.etag)
+	}
+	for k, v := range from.Header {
+		hd[k] = v
+	}
+	if from.URL != "" {
+		return cl.DoURL(ctx, http.MethodGet, from.URL, hd)
+	}
+	return cl.Do(ctx, http.MethodGet, "/"+escape(from.Path), hd)
+}
+
+// fetchStatus answers the client for every status of the upstream but 200. When it did, it says done, with what the ones that wait are told; a nil error with done is an answer from the cache.
+func (h *Raw) fetchStatus(ctx context.Context, w http.ResponseWriter, r *http.Request, q format.Request, cl *upstream.Client, old *asset, resp *http.Response) (ferr error, done bool) {
+	switch resp.StatusCode {
+	case http.StatusNotModified:
+		h.touch(ctx, old)
+		h.get(w, r, q)
+		return nil, true
+	case http.StatusNotFound, http.StatusGone, http.StatusUnauthorized, http.StatusForbidden:
+		if old != nil { // the upstream dropped what we have: what we have is kept
+			h.touch(ctx, old)
+			h.get(w, r, q)
+			return nil, true
+		}
+		cl.Miss(ctx, "raw:"+q.Path)
+		fail(w, http.StatusNotFound, "no such file", nil)
+		return errMissing, true
+	case http.StatusOK:
+		return nil, false
+	}
+	fail(w, http.StatusBadGateway, fmt.Sprintf("the upstream answered %d", resp.StatusCode), nil)
+	return fmt.Errorf("the upstream answered %d", resp.StatusCode), true
+}
+
+// fetchImmutable is P5: a file that cannot change. Its bytes are read to see whether they are the same; the cached bytes stay either way, and the client gets them.
+func (h *Raw) fetchImmutable(ctx context.Context, w http.ResponseWriter, r *http.Request, q format.Request, cl *upstream.Client, old *asset, src *format.ReadErr, want string) error {
+	up, err := h.Blobs.Ingest(ctx, src, want)
+	if err != nil {
+		h.fetchFailed(ctx, cl, src, err)
+		h.upstreamError(w, r, q, old, &upstream.FailError{Err: err})
+		return err
+	}
+	_ = h.Blobs.Abandon(ctx, up)
+	if up.Digest != old.digest {
+		if h.Up != nil {
+			h.Up.Changed(q.Repo.Name)
+		}
+		h.Audit.Record(ctx, h.event(q, "upstream_changed", q.Path, audit.Refused, fmt.Sprintf("the upstream gave %s for a file that cannot change; the cached %s stays", up.Digest, old.digest)))
+	}
+	h.touch(ctx, old)
+	h.get(w, r, q)
+	return nil
+}
+
+// fetchHeaders sets the headers of the answer from the ones of the upstream, and returns the Content-Type that is kept.
+func fetchHeaders(hdr http.Header, resp *http.Response) (ct string) {
+	ct = resp.Header.Get("Content-Type")
 	if len(ct) > 255 {
 		ct = ct[:255]
 	}
-	hdr := w.Header()
 	if ct != "" {
 		hdr.Set("Content-Type", ct)
 	} else {
@@ -442,9 +480,12 @@ func (h *Raw) fetch(w http.ResponseWriter, r *http.Request, q format.Request, cl
 	if resp.ContentLength >= 0 {
 		hdr.Set("Content-Length", strconv.FormatInt(resp.ContentLength, 10))
 	}
-	tee := format.NewTee(w, h.Rate.Get(), func() { w.WriteHeader(http.StatusOK) })
-	var body io.Reader = src
-	var checks []func(*blob.Upload) error
+	return ct
+}
+
+// fetchChecks makes the reader of the body, and the checks that run when the last byte is in: the digest the layout names, and the block list of the policy (P7).
+func fetchChecks(q format.Request, from *Source, src io.Reader) (body io.Reader, checks []func(*blob.Upload) error) {
+	body = src
 	if from.Also != nil {
 		hs := from.Also.New()
 		body = io.TeeReader(src, hs)
@@ -464,35 +505,34 @@ func (h *Raw) fetch(w http.ResponseWriter, r *http.Request, q format.Request, cl
 			return nil
 		})
 	}
-	up, err := format.Through(ctx, h.Blobs, body, want, tee, checks...)
+	return body, checks
+}
+
+// fetchEnded answers a fetch that failed on the way: a blocked digest, a cut body, a wrong digest. When the status was already sent, the connection is cut (abort).
+func (h *Raw) fetchEnded(ctx context.Context, w http.ResponseWriter, q format.Request, cl *upstream.Client, src *format.ReadErr, tee *format.Tee, err error) (ferr error, abort bool) {
+	hdr := w.Header()
 	if errors.Is(err, errBlockedDigest) {
-		h.Audit.Record(ctx, h.event(q, "blocked", path, audit.Refused, "the bytes are on the block list by their digest"))
+		h.Audit.Record(ctx, h.event(q, "blocked", q.Path, audit.Refused, "the bytes are on the block list by their digest"))
 		if !tee.Started() {
 			hdr.Del("Content-Length")
 			fail(w, http.StatusForbidden, errBlockedDigest.Error(), nil)
 			return err, false
 		}
 	}
-	if err != nil {
-		h.fetchFailed(ctx, cl, src, err)
-		if errors.Is(err, blob.ErrDigest) {
-			if h.Up != nil {
-				h.Up.Changed(q.Repo.Name)
-			}
-			h.Audit.Record(ctx, h.event(q, "upstream_changed", path, audit.Refused, "the bytes do not have the digest the upstream named"))
+	h.fetchFailed(ctx, cl, src, err)
+	if errors.Is(err, blob.ErrDigest) {
+		if h.Up != nil {
+			h.Up.Changed(q.Repo.Name)
 		}
-		if tee.Started() {
-			return err, true
-		}
-		hdr.Del("Content-Length")
-		h.count(h.Refused, "upstream")
-		fail(w, http.StatusBadGateway, "the fetch from the upstream failed: "+err.Error(), nil)
-		return err, false
+		h.Audit.Record(ctx, h.event(q, "upstream_changed", q.Path, audit.Refused, "the bytes do not have the digest the upstream named"))
 	}
-	if err := h.commitFetched(ctx, q, path, up, ct, etag, old); err != nil {
-		_ = h.Blobs.Abandon(ctx, up) // not cached; the client has its bytes
+	if tee.Started() {
+		return err, true
 	}
-	return nil, false
+	hdr.Del("Content-Length")
+	h.count(h.Refused, "upstream")
+	fail(w, http.StatusBadGateway, "the fetch from the upstream failed: "+err.Error(), nil)
+	return err, false
 }
 
 // fetchFailed starts the pause when the upstream is what failed (its body was cut), not when the store or the digest was.

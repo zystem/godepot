@@ -159,35 +159,14 @@ func (h *OCI) putManifest(w http.ResponseWriter, r *http.Request, q format.Reque
 		return
 	}
 	ctx := r.Context()
-	body, err := io.ReadAll(io.LimitReader(r.Body, h.maxManifest()+1))
-	if err != nil {
-		h.fail(w, http.StatusBadRequest, "MANIFEST_INVALID", "the body could not be read", nil)
-		return
-	}
-	if int64(len(body)) > h.maxManifest() {
-		h.fail(w, http.StatusRequestEntityTooLarge, "MANIFEST_INVALID", fmt.Sprintf("a manifest is at most %d bytes", h.maxManifest()), nil)
+	body, ok := h.manifestBody(w, r)
+	if !ok {
 		return
 	}
 	sum := sha256.Sum256(body)
 	digest := hex.EncodeToString(sum[:])
-	if want != "" && want != digest {
-		h.count(h.Refused, "digest")
-		h.Audit.Record(ctx, h.event(q, "put", rt.image, "/manifests/"+rt.ref, audit.Refused, "the bytes do not have the digest of the address"))
-		h.fail(w, http.StatusBadRequest, "DIGEST_INVALID", "the manifest does not have the digest of the address", map[string]string{"digest": "sha256:" + digest})
-		return
-	}
-	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil {
-		h.fail(w, http.StatusBadRequest, "MANIFEST_INVALID", "the Content-Type is the media type of the manifest", nil)
-		return
-	}
-	var m manifest
-	if !utf8.Valid(body) || json.Unmarshal(body, &m) != nil {
-		h.fail(w, http.StatusBadRequest, "MANIFEST_INVALID", "the manifest is not JSON", nil)
-		return
-	}
-	if m.MediaType != "" && m.MediaType != mt {
-		h.fail(w, http.StatusBadRequest, "MANIFEST_INVALID", "the mediaType of the manifest is not its Content-Type", map[string]string{"mediaType": m.MediaType, "contentType": mt})
+	m, mt, ok := h.manifestOf(w, r, q, rt, want, body, digest)
+	if !ok {
 		return
 	}
 	blobs, children, why := h.check(mt, &m)
@@ -207,6 +186,7 @@ func (h *OCI) putManifest(w http.ResponseWriter, r *http.Request, q format.Reque
 	var up *blob.Upload
 	var stored any
 	if len(body) > inlineManifest {
+		var err error
 		if up, err = h.Blobs.Ingest(ctx, bytes.NewReader(body), digest); err != nil {
 			h.unavailable(w, err)
 			return
@@ -215,11 +195,68 @@ func (h *OCI) putManifest(w http.ResponseWriter, r *http.Request, q format.Reque
 		stored = string(body)
 	}
 
+	stmts, ev, subject := h.putStatements(q, rt, tag, digest, body, mt, &m, blobs, children, stored, up)
+	if _, err := h.DB.Exec(ctx, stmts...); err != nil {
+		h.putFailed(w, ctx, q, rt, tag, up, err)
+		return
+	}
+	h.Audit.Emit(ev)
+	h.count(h.Writes, q.Repo.Name)
+	hd := w.Header()
+	hd.Set("Location", h.location(q, rt.image, "/manifests/sha256:"+digest))
+	hd.Set("Docker-Content-Digest", "sha256:"+digest)
+	if subject != "" {
+		hd.Set("OCI-Subject", "sha256:"+subject)
+	}
+	hd.Set("Content-Length", "0")
+	w.WriteHeader(http.StatusCreated)
+}
+
+// manifestBody reads the body of a PUT, at most the limit of a manifest; it answers and says false when the body cannot be read or is too large.
+func (h *OCI) manifestBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, h.maxManifest()+1))
+	if err != nil {
+		h.fail(w, http.StatusBadRequest, "MANIFEST_INVALID", "the body could not be read", nil)
+		return nil, false
+	}
+	if int64(len(body)) > h.maxManifest() {
+		h.fail(w, http.StatusRequestEntityTooLarge, "MANIFEST_INVALID", fmt.Sprintf("a manifest is at most %d bytes", h.maxManifest()), nil)
+		return nil, false
+	}
+	return body, true
+}
+
+// manifestOf checks the body against the address (the digest) and the Content-Type, and reads it as a manifest; it answers and says false when it is not one.
+func (h *OCI) manifestOf(w http.ResponseWriter, r *http.Request, q format.Request, rt route, want string, body []byte, digest string) (m manifest, mt string, ok bool) {
+	if want != "" && want != digest {
+		h.count(h.Refused, "digest")
+		h.Audit.Record(r.Context(), h.event(q, "put", rt.image, "/manifests/"+rt.ref, audit.Refused, "the bytes do not have the digest of the address"))
+		h.fail(w, http.StatusBadRequest, "DIGEST_INVALID", "the manifest does not have the digest of the address", map[string]string{"digest": "sha256:" + digest})
+		return m, "", false
+	}
+	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil {
+		h.fail(w, http.StatusBadRequest, "MANIFEST_INVALID", "the Content-Type is the media type of the manifest", nil)
+		return m, "", false
+	}
+	if !utf8.Valid(body) || json.Unmarshal(body, &m) != nil {
+		h.fail(w, http.StatusBadRequest, "MANIFEST_INVALID", "the manifest is not JSON", nil)
+		return m, "", false
+	}
+	if m.MediaType != "" && m.MediaType != mt {
+		h.fail(w, http.StatusBadRequest, "MANIFEST_INVALID", "the mediaType of the manifest is not its Content-Type", map[string]string{"mediaType": m.MediaType, "contentType": mt})
+		return m, "", false
+	}
+	return m, mt, true
+}
+
+// putStatements is the transaction that publishes a manifest: the guards, the claim of the name, the row, its links, the tag, the hold of a large body, and the audit row. It also returns the audit event, and
+// the digest the manifest is a subject of (empty when it is of none).
+func (h *OCI) putStatements(q format.Request, rt route, tag, digest string, body []byte, mt string, m *manifest, blobs, children []string, stored any, up *blob.Upload) (stmts []meta.Stmt, ev audit.Event, subject string) {
 	art := m.ArtifactType
 	if art == "" && m.Config != nil {
 		art = m.Config.MediaType
 	}
-	subject := ""
 	if m.Subject != nil {
 		subject, _ = ValidDigest(m.Subject.Digest)
 	}
@@ -229,7 +266,6 @@ func (h *OCI) putManifest(w http.ResponseWriter, r *http.Request, q format.Reque
 		ann = string(b)
 	}
 	repo := q.Repo.Name
-	var stmts []meta.Stmt
 	if len(blobs) > 0 {
 		in, args := inList(blobs)
 		stmts = append(stmts, meta.Guard("blob_unknown", `SELECT 1 WHERE (SELECT COUNT(*) FROM oci_blobs WHERE repo = ? AND image = ? AND digest IN `+in+`) = ?`, append([]any{repo, rt.image}, append(args, int64(len(blobs)))...)...))
@@ -258,37 +294,29 @@ func (h *OCI) putManifest(w http.ResponseWriter, r *http.Request, q format.Reque
 		stmts = append(stmts, h.Blobs.Hold(manifestOwner(repo, rt.image, digest), digest)...)
 		stmts = append(stmts, h.Blobs.Done(up)...)
 	}
-	ev := h.event(q, "put", rt.image, "/manifests/"+rt.ref, audit.OK, fmt.Sprintf("sha256:%s %d bytes %s", digest, len(body), mt))
+	ev = h.event(q, "put", rt.image, "/manifests/"+rt.ref, audit.OK, fmt.Sprintf("sha256:%s %d bytes %s", digest, len(body), mt))
 	stmts = append(stmts, h.Audit.Stmt(ev))
-	if _, err := h.DB.Exec(ctx, stmts...); err != nil {
-		if up != nil {
-			_ = h.Blobs.Abandon(ctx, up)
-		}
-		if why, refused := meta.RefusedBy(err); refused {
-			switch why {
-			case "immutable_tag":
-				h.count(h.Refused, "conflict")
-				h.Audit.Record(ctx, h.event(q, "put", rt.image, "/manifests/"+rt.ref, audit.Refused, "the tag is immutable and names another manifest"))
-				h.fail(w, http.StatusConflict, "DENIED", "this tag is immutable in this repository and names another manifest", map[string]string{"tag": tag})
-				return
-			case "blob_unknown":
-				h.fail(w, http.StatusBadRequest, "MANIFEST_BLOB_UNKNOWN", "the manifest names a blob or a manifest that this name does not have", nil)
-				return
-			}
-		}
-		h.unavailable(w, err)
-		return
+	return stmts, ev, subject
+}
+
+// putFailed answers a failed transaction of putManifest: the large body is given up, a refusal of the guards is the client's, anything else is the database's.
+func (h *OCI) putFailed(w http.ResponseWriter, ctx context.Context, q format.Request, rt route, tag string, up *blob.Upload, err error) {
+	if up != nil {
+		_ = h.Blobs.Abandon(ctx, up)
 	}
-	h.Audit.Emit(ev)
-	h.count(h.Writes, q.Repo.Name)
-	hd := w.Header()
-	hd.Set("Location", h.location(q, rt.image, "/manifests/sha256:"+digest))
-	hd.Set("Docker-Content-Digest", "sha256:"+digest)
-	if subject != "" {
-		hd.Set("OCI-Subject", "sha256:"+subject)
+	if why, refused := meta.RefusedBy(err); refused {
+		switch why {
+		case "immutable_tag":
+			h.count(h.Refused, "conflict")
+			h.Audit.Record(ctx, h.event(q, "put", rt.image, "/manifests/"+rt.ref, audit.Refused, "the tag is immutable and names another manifest"))
+			h.fail(w, http.StatusConflict, "DENIED", "this tag is immutable in this repository and names another manifest", map[string]string{"tag": tag})
+			return
+		case "blob_unknown":
+			h.fail(w, http.StatusBadRequest, "MANIFEST_BLOB_UNKNOWN", "the manifest names a blob or a manifest that this name does not have", nil)
+			return
+		}
 	}
-	hd.Set("Content-Length", "0")
-	w.WriteHeader(http.StatusCreated)
+	h.unavailable(w, err)
 }
 
 // check reads what a manifest names: the blobs (config and layers) and the manifests (children of an index), as distinct hex digests. why is not empty when the manifest cannot be taken.
