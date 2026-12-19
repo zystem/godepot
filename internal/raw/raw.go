@@ -260,27 +260,13 @@ func (h *Raw) put(w http.ResponseWriter, r *http.Request, q format.Request) {
 	if !q.Authorize(w, auth.Write, path) {
 		return
 	}
-	props, err := properties(r)
-	if err != nil {
-		fail(w, http.StatusBadRequest, err.Error(), nil)
-		return
-	}
-	want := strings.ToLower(r.Header.Get("X-Checksum-Sha256"))
-	if want != "" && !blob.ValidDigest(want) {
-		fail(w, http.StatusBadRequest, "X-Checksum-Sha256 is not a SHA-256 in hex", nil)
+	props, want, why := putHeaders(r)
+	if why != "" {
+		fail(w, http.StatusBadRequest, why, nil)
 		return
 	}
 	ctx := r.Context()
-	// Before reading a large body: a path that is there with other bytes, in a repository that does not overwrite, and a body that is known to be too big.
-	if old, err := h.find(ctx, q.Repo.Name, path); err != nil {
-		h.unavailable(w, err)
-		return
-	} else if old != nil && want != "" && old.digest != want && !q.Repo.Overwrites(path) {
-		h.conflict(w, q, path, old.digest)
-		return
-	}
-	if q.Repo.QuotaBytes > 0 && r.ContentLength > q.Repo.QuotaBytes {
-		h.overQuota(w, q, path, "quota_bytes")
+	if !h.putAllowed(ctx, w, q, path, want, r.ContentLength) {
 		return
 	}
 	up, err := h.Blobs.Ingest(ctx, r.Body, want)
@@ -300,6 +286,36 @@ func (h *Raw) put(w http.ResponseWriter, r *http.Request, q format.Request) {
 	}
 	pj, _ := json.Marshal(props)
 	h.commit(w, ctx, q, path, up, ct, string(pj))
+}
+
+// putHeaders reads the properties and the SHA-256 that the sender named from the headers of a PUT. why is what is wrong with them.
+func putHeaders(r *http.Request) (props map[string]string, want, why string) {
+	props, err := properties(r)
+	if err != nil {
+		return nil, "", err.Error()
+	}
+	want = strings.ToLower(r.Header.Get("X-Checksum-Sha256"))
+	if want != "" && !blob.ValidDigest(want) {
+		return nil, "", "X-Checksum-Sha256 is not a SHA-256 in hex"
+	}
+	return props, want, ""
+}
+
+// putAllowed looks before a large body is read: a path that is there with other bytes, in a repository that does not overwrite, and a body that is known to be too big. It answers the client
+// when it says no.
+func (h *Raw) putAllowed(ctx context.Context, w http.ResponseWriter, q format.Request, path, want string, length int64) bool {
+	if old, err := h.find(ctx, q.Repo.Name, path); err != nil {
+		h.unavailable(w, err)
+		return false
+	} else if old != nil && want != "" && old.digest != want && !q.Repo.Overwrites(path) {
+		h.conflict(w, q, path, old.digest)
+		return false
+	}
+	if q.Repo.QuotaBytes > 0 && length > q.Repo.QuotaBytes {
+		h.overQuota(w, q, path, "quota_bytes")
+		return false
+	}
+	return true
 }
 
 // Commit makes a file of an upload that Ingest has taken in: the same as a PUT after its body has been read, for a format that reads the bytes first (it checks them) and then says which path they
@@ -327,53 +343,11 @@ func (h *Raw) commit(w http.ResponseWriter, ctx context.Context, q format.Reques
 			h.conflict(w, q, path, old.digest)
 			return
 		}
-		id := format.Token()
-		owner := "asset:" + id
-		stmts := h.Blobs.Hold(owner, up.Digest)
-		if q.Repo.QuotaBytes > 0 {
-			var oldSize int64
-			if old != nil {
-				oldSize = old.size
-			}
-			stmts = append(stmts, meta.Unless("quota_bytes", `SELECT 1 WHERE (SELECT COALESCE(SUM(size), 0) FROM assets WHERE repo = ?) - ? + ? > ?`, q.Repo.Name, oldSize, up.Size, q.Repo.QuotaBytes))
-		}
-		var component string
-		if old != nil {
-			component = old.component
-			stmts = append(stmts,
-				meta.Guard("changed", `SELECT 1 FROM assets WHERE id = ? AND digest = ?`, old.id, old.digest))
-			stmts = append(stmts, h.Blobs.Drop("asset:"+old.id)...)
-			stmts = append(stmts,
-				meta.S(`DELETE FROM assets WHERE id = ?`, old.id),
-				meta.S(`UPDATE components SET props = ?, created_by = ?, created_at = ? WHERE id = ?`, string(pj), q.Actor(), h.nowUnix(), component))
-		} else {
-			component = format.Token()
-			if q.Repo.QuotaComponents > 0 {
-				stmts = append(stmts, meta.Unless("quota_components", `SELECT 1 WHERE (SELECT COUNT(*) FROM components WHERE repo = ?) >= ?`, q.Repo.Name, q.Repo.QuotaComponents))
-			}
-			stmts = append(stmts,
-				meta.Unless("changed", `SELECT 1 FROM assets WHERE repo = ? AND path = ?`, q.Repo.Name, path),
-				meta.S(`INSERT INTO components (id, repo, name, props, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)`, component, q.Repo.Name, path, string(pj), q.Actor(), h.nowUnix()))
-		}
-		stmts = append(stmts,
-			meta.S(`INSERT INTO assets (id, component_id, repo, path, digest, size, content_type, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, component, q.Repo.Name, path, up.Digest, up.Size, ct, h.nowUnix()))
-		stmts = append(stmts, h.Blobs.Done(up)...)
-		stmts = append(stmts, format.ClaimStmts(q.Set, q.Repo.Name, h.name(path))...) // a name that is published is claimed in the groups that hold this repository (R3)
-		ev := h.event(q, "put", path, audit.OK, fmt.Sprintf("%s %d", up.Digest, up.Size))
-		stmts = append(stmts, h.Audit.Stmt(ev))
+		stmts, ev := h.commitStatements(q, path, up, ct, pj, old)
 		if _, err := h.DB.Exec(ctx, stmts...); err != nil {
-			if why, refused := meta.RefusedBy(err); refused {
-				switch why {
-				case "changed":
-					format.Pause(ctx, try) // another request changed the path between the look and the commit: look again
-					continue
-				case "quota_bytes", "quota_components":
-					_ = h.Blobs.Abandon(ctx, up)
-					h.overQuota(w, q, path, why)
-					return
-				}
+			if h.commitFailed(w, ctx, q, path, up, err, try) {
+				continue
 			}
-			h.unavailable(w, err) // the upload stays: it is swept if nobody finishes it
 			return
 		}
 		h.Audit.Emit(ev)
@@ -387,6 +361,61 @@ func (h *Raw) commit(w http.ResponseWriter, ctx context.Context, q format.Reques
 	}
 	_ = h.Blobs.Abandon(ctx, up)
 	fail(w, http.StatusConflict, "the path kept changing under this write: try again", nil)
+}
+
+// commitStatements is the list of the one transaction of a write (and the event of the audit that is in it): a new file, or one that takes the place of old.
+func (h *Raw) commitStatements(q format.Request, path string, up *blob.Upload, ct, pj string, old *asset) ([]meta.Stmt, audit.Event) {
+	id := format.Token()
+	owner := "asset:" + id
+	stmts := h.Blobs.Hold(owner, up.Digest)
+	if q.Repo.QuotaBytes > 0 {
+		var oldSize int64
+		if old != nil {
+			oldSize = old.size
+		}
+		stmts = append(stmts, meta.Unless("quota_bytes", `SELECT 1 WHERE (SELECT COALESCE(SUM(size), 0) FROM assets WHERE repo = ?) - ? + ? > ?`, q.Repo.Name, oldSize, up.Size, q.Repo.QuotaBytes))
+	}
+	var component string
+	if old != nil {
+		component = old.component
+		stmts = append(stmts,
+			meta.Guard("changed", `SELECT 1 FROM assets WHERE id = ? AND digest = ?`, old.id, old.digest))
+		stmts = append(stmts, h.Blobs.Drop("asset:"+old.id)...)
+		stmts = append(stmts,
+			meta.S(`DELETE FROM assets WHERE id = ?`, old.id),
+			meta.S(`UPDATE components SET props = ?, created_by = ?, created_at = ? WHERE id = ?`, pj, q.Actor(), h.nowUnix(), component))
+	} else {
+		component = format.Token()
+		if q.Repo.QuotaComponents > 0 {
+			stmts = append(stmts, meta.Unless("quota_components", `SELECT 1 WHERE (SELECT COUNT(*) FROM components WHERE repo = ?) >= ?`, q.Repo.Name, q.Repo.QuotaComponents))
+		}
+		stmts = append(stmts,
+			meta.Unless("changed", `SELECT 1 FROM assets WHERE repo = ? AND path = ?`, q.Repo.Name, path),
+			meta.S(`INSERT INTO components (id, repo, name, props, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)`, component, q.Repo.Name, path, pj, q.Actor(), h.nowUnix()))
+	}
+	stmts = append(stmts,
+		meta.S(`INSERT INTO assets (id, component_id, repo, path, digest, size, content_type, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, component, q.Repo.Name, path, up.Digest, up.Size, ct, h.nowUnix()))
+	stmts = append(stmts, h.Blobs.Done(up)...)
+	stmts = append(stmts, format.ClaimStmts(q.Set, q.Repo.Name, h.name(path))...) // a name that is published is claimed in the groups that hold this repository (R3)
+	ev := h.event(q, "put", path, audit.OK, fmt.Sprintf("%s %d", up.Digest, up.Size))
+	return append(stmts, h.Audit.Stmt(ev)), ev
+}
+
+// commitFailed answers the client when the transaction of a write failed, and says true when the write is to be tried again (another request changed the path between the look and the commit).
+func (h *Raw) commitFailed(w http.ResponseWriter, ctx context.Context, q format.Request, path string, up *blob.Upload, err error, try int) bool {
+	if why, refused := meta.RefusedBy(err); refused {
+		switch why {
+		case "changed":
+			format.Pause(ctx, try)
+			return true
+		case "quota_bytes", "quota_components":
+			_ = h.Blobs.Abandon(ctx, up)
+			h.overQuota(w, q, path, why)
+			return false
+		}
+	}
+	h.unavailable(w, err) // the upload stays: it is swept if nobody finishes it
+	return false
 }
 
 func (h *Raw) nowUnix() int64 {
