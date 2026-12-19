@@ -74,21 +74,10 @@ func inspect(data []byte) (inspected, error) {
 		if n >= maxEntries {
 			return in, fmt.Errorf("the tarball has more than %d entries", maxEntries)
 		}
-		name := h.Name
-		if strings.HasPrefix(name, "/") || strings.Contains(name, "\\") || strings.Contains(name, "\x00") {
-			return in, fmt.Errorf("the name %q is not allowed in a tarball", name)
+		if err := checkEntry(h); err != nil {
+			return in, err
 		}
-		for _, part := range strings.Split(strings.TrimSuffix(name, "/"), "/") {
-			if part == ".." {
-				return in, fmt.Errorf("the name %q is not allowed in a tarball", name)
-			}
-		}
-		if h.Typeflag == tar.TypeSymlink || h.Typeflag == tar.TypeLink {
-			if strings.HasPrefix(h.Linkname, "/") || strings.Contains(h.Linkname, "..") {
-				return in, fmt.Errorf("the link %q is not allowed in a tarball", name)
-			}
-		}
-		first, rest, _ := strings.Cut(strings.TrimPrefix(name, "./"), "/")
+		first, rest, _ := strings.Cut(strings.TrimPrefix(h.Name, "./"), "/")
 		if top == "" {
 			top = first
 		}
@@ -96,37 +85,64 @@ func inspect(data []byte) (inspected, error) {
 		if total > maxUnpacked {
 			return in, errors.New("the tarball is too large unpacked")
 		}
-		switch {
-		case first == top && rest == "package.json" && h.Typeflag == tar.TypeReg:
-			if h.Size > maxPackageJSON {
-				return in, errors.New("the package.json is too large")
-			}
-			b, err := io.ReadAll(io.LimitReader(tr, maxPackageJSON+1))
-			if err != nil {
-				return in, errors.New("the package.json cannot be read")
-			}
-			var pj struct {
-				Name    string            `json:"name"`
-				Version string            `json:"version"`
-				Scripts map[string]string `json:"scripts"`
-			}
-			if json.Unmarshal(b, &pj) != nil {
-				return in, errors.New("the package.json is not JSON")
-			}
-			in.name, in.version = pj.Name, pj.Version
-			for _, s := range []string{"preinstall", "install", "postinstall"} {
-				if pj.Scripts[s] != "" {
-					in.installScript = true
-				}
-			}
-		case first == top && (rest == "npm-shrinkwrap.json"):
-			in.shrinkwrap = true
+		if err := in.note(tr, h, first == top, rest); err != nil {
+			return in, err
 		}
 	}
 	if in.name == "" {
 		return in, errors.New("the tarball has no package/package.json")
 	}
 	return in, nil
+}
+
+// checkEntry refuses the names of an entry of a tarball that a client that unpacks it could be hurt by: an absolute path, a backslash, a NUL, "..", and a link that goes out.
+func checkEntry(h *tar.Header) error {
+	name := h.Name
+	if strings.HasPrefix(name, "/") || strings.Contains(name, "\\") || strings.Contains(name, "\x00") {
+		return fmt.Errorf("the name %q is not allowed in a tarball", name)
+	}
+	for _, part := range strings.Split(strings.TrimSuffix(name, "/"), "/") {
+		if part == ".." {
+			return fmt.Errorf("the name %q is not allowed in a tarball", name)
+		}
+	}
+	if h.Typeflag == tar.TypeSymlink || h.Typeflag == tar.TypeLink {
+		if strings.HasPrefix(h.Linkname, "/") || strings.Contains(h.Linkname, "..") {
+			return fmt.Errorf("the link %q is not allowed in a tarball", name)
+		}
+	}
+	return nil
+}
+
+// note takes what an entry says of the package: the name, the version and the scripts of its package.json, and whether it has a shrinkwrap. top says whether the entry is under the first directory.
+func (in *inspected) note(tr io.Reader, h *tar.Header, top bool, rest string) error {
+	switch {
+	case top && rest == "package.json" && h.Typeflag == tar.TypeReg:
+		if h.Size > maxPackageJSON {
+			return errors.New("the package.json is too large")
+		}
+		b, err := io.ReadAll(io.LimitReader(tr, maxPackageJSON+1))
+		if err != nil {
+			return errors.New("the package.json cannot be read")
+		}
+		var pj struct {
+			Name    string            `json:"name"`
+			Version string            `json:"version"`
+			Scripts map[string]string `json:"scripts"`
+		}
+		if json.Unmarshal(b, &pj) != nil {
+			return errors.New("the package.json is not JSON")
+		}
+		in.name, in.version = pj.Name, pj.Version
+		for _, s := range []string{"preinstall", "install", "postinstall"} {
+			if pj.Scripts[s] != "" {
+				in.installScript = true
+			}
+		}
+	case top && rest == "npm-shrinkwrap.json":
+		in.shrinkwrap = true
+	}
+	return nil
 }
 
 // sums are the two hashes npm names of a tarball.
@@ -390,15 +406,50 @@ func (p *NPM) change(w http.ResponseWriter, r *http.Request, q format.Request, p
 		fail(w, http.StatusNotFound, "no such package")
 		return
 	}
-	if d.Rev != "" && d.Rev != rev(vs) || pathRev != "" && pathRev != rev(vs) {
-		fail(w, http.StatusConflict, "the package changed since it was read: read it again")
+	have, gone, code, why := changeVersions(vs, d, pathRev)
+	if why != "" {
+		fail(w, code, why)
 		return
 	}
-	have := map[string]*ver{}
+	if len(gone) > 0 && !q.Authorize(w, auth.Delete, pkg) {
+		return
+	}
+	if why := changeTags(d, have, gone); why != "" {
+		fail(w, http.StatusBadRequest, why)
+		return
+	}
+	stmts, why := p.changeStatements(q, pkg, vs, d, have, gone)
+	if why != "" {
+		fail(w, http.StatusBadRequest, why)
+		return
+	}
+	if len(stmts) > 0 {
+		ev := audit.Event{Actor: q.Actor(), Token: q.Principal.Token, Remote: q.Remote, Action: "npm_change", Repo: q.Repo.Name, Path: pkg, Result: audit.OK, Detail: fmt.Sprintf("%d changes, %d versions gone", len(stmts), len(gone))}
+		if _, err := p.DB.Exec(ctx, append(stmts, p.Audit.Stmt(ev))...); err != nil {
+			p.unavailable(w)
+			return
+		}
+		p.Audit.Emit(ev)
+	}
+	for _, v := range gone {
+		if !p.remove(ctx, r, q, pkg, v) {
+			p.unavailable(w)
+			return
+		}
+	}
+	ok(w, http.StatusOK, map[string]any{"ok": true, "id": pkg})
+}
+
+// changeVersions compares the versions of a packument with the ones that are there: the revision must be the one there is, no version is new (a new version comes with its tarball), and versions that
+// are gone are taken away only by npm unpublish, which writes to a revision. It returns the versions that are there, by name, and the ones that are gone.
+func changeVersions(vs []*ver, d doc, pathRev string) (have map[string]*ver, gone []string, code int, why string) {
+	if d.Rev != "" && d.Rev != rev(vs) || pathRev != "" && pathRev != rev(vs) {
+		return nil, nil, http.StatusConflict, "the package changed since it was read: read it again"
+	}
+	have = map[string]*ver{}
 	for _, e := range vs {
 		have[e.v] = e
 	}
-	var gone []string
 	for v := range have {
 		if _, kept := d.Versions[v]; !kept {
 			gone = append(gone, v)
@@ -406,26 +457,27 @@ func (p *NPM) change(w http.ResponseWriter, r *http.Request, q format.Request, p
 	}
 	for v := range d.Versions {
 		if have[v] == nil {
-			fail(w, http.StatusBadRequest, "a new version comes with its tarball: "+v)
-			return
+			return nil, nil, http.StatusBadRequest, "a new version comes with its tarball: " + v
 		}
 	}
-	if len(gone) > 0 {
-		if pathRev == "" {
-			fail(w, http.StatusBadRequest, "versions are taken away by npm unpublish, which writes to a revision")
-			return
-		}
-		if !q.Authorize(w, auth.Delete, pkg) {
-			return
-		}
+	if len(gone) > 0 && pathRev == "" {
+		return nil, nil, http.StatusBadRequest, "versions are taken away by npm unpublish, which writes to a revision"
 	}
+	return have, gone, 0, ""
+}
+
+// changeTags says why a tag of a packument cannot be taken ("" when they all can): it must be a word that is not a version and name a version that is there and stays.
+func changeTags(d doc, have map[string]*ver, gone []string) string {
 	for t, v := range d.DistTags {
 		if !validTag(t) || have[v] == nil || contains(gone, v) {
-			fail(w, http.StatusBadRequest, fmt.Sprintf("the tag %q names a version that is not there", t))
-			return
+			return fmt.Sprintf("the tag %q names a version that is not there", t)
 		}
 	}
-	var stmts []meta.Stmt
+	return ""
+}
+
+// changeStatements makes the statements of a change: tags that are taken off, tags that move, and deprecations that are set or lifted. why is not empty when a deprecation message is too long.
+func (p *NPM) changeStatements(q format.Request, pkg string, vs []*ver, d doc, have map[string]*ver, gone []string) (stmts []meta.Stmt, why string) {
 	cur := tagMap(vs)
 	for t := range cur {
 		if _, kept := d.DistTags[t]; !kept && !contains(gone, cur[t]) {
@@ -452,29 +504,14 @@ func (p *NPM) change(w http.ResponseWriter, r *http.Request, q format.Request, p
 		path := pkg + "/-/" + v + ".json"
 		if msg == "" {
 			stmts = append(stmts, meta.S(`UPDATE components SET props = json_remove(props, '$.deprecated') WHERE repo = ? AND name = ?`, q.Repo.Name, path))
-		} else {
-			if len(msg) > 4096 {
-				fail(w, http.StatusBadRequest, "a deprecation message is at most 4096 bytes")
-				return
-			}
-			stmts = append(stmts, meta.S(`UPDATE components SET props = json_set(props, '$.deprecated', ?) WHERE repo = ? AND name = ?`, msg, q.Repo.Name, path))
+			continue
 		}
-	}
-	if len(stmts) > 0 {
-		ev := audit.Event{Actor: q.Actor(), Token: q.Principal.Token, Remote: q.Remote, Action: "npm_change", Repo: q.Repo.Name, Path: pkg, Result: audit.OK, Detail: fmt.Sprintf("%d changes, %d versions gone", len(stmts), len(gone))}
-		if _, err := p.DB.Exec(ctx, append(stmts, p.Audit.Stmt(ev))...); err != nil {
-			p.unavailable(w)
-			return
+		if len(msg) > 4096 {
+			return nil, "a deprecation message is at most 4096 bytes"
 		}
-		p.Audit.Emit(ev)
+		stmts = append(stmts, meta.S(`UPDATE components SET props = json_set(props, '$.deprecated', ?) WHERE repo = ? AND name = ?`, msg, q.Repo.Name, path))
 	}
-	for _, v := range gone {
-		if !p.remove(ctx, r, q, pkg, v) {
-			p.unavailable(w)
-			return
-		}
-	}
-	ok(w, http.StatusOK, map[string]any{"ok": true, "id": pkg})
+	return stmts, ""
 }
 
 func contains(l []string, s string) bool {
