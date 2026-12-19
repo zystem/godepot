@@ -177,74 +177,107 @@ func (p *NPM) publish(w http.ResponseWriter, r *http.Request, q format.Request, 
 
 func (p *NPM) add(w http.ResponseWriter, r *http.Request, q format.Request, pkg string, d doc) {
 	ctx := r.Context()
-	if !validName(pkg, true) {
-		fail(w, http.StatusBadRequest, "a name to publish is lower case, with a-z 0-9 . _ ~ - (and a scope: @scope/name)")
+	pub, code, why := parsePublication(pkg, d)
+	if why != "" {
+		fail(w, code, why)
 		return
+	}
+	v := pub.version
+	tpath := pkg + "/-/" + pub.file
+	mpath := pkg + "/-/" + v + ".json"
+	if p.addExisting(w, ctx, q, pkg, v, tpath, mpath, pub.data) {
+		return
+	}
+	if !p.addTarball(w, ctx, q, pkg, v, tpath, pub.data) || !p.addManifest(w, ctx, q, mpath, pub.manifest, pub.tag) {
+		return
+	}
+	// The tag names this version only: it is taken off the others.
+	prefix := pkg + "/-/"
+	_, _ = p.DB.Exec(ctx, meta.S(`UPDATE components SET props = json_remove(props, ?) WHERE repo = ? AND substr(name, 1, ?) = ? AND name <> ? AND name LIKE '%.json'`,
+		"$.\"tag."+pub.tag+"\"", q.Repo.Name, len(prefix), prefix, mpath))
+	ok(w, http.StatusCreated, map[string]any{"ok": true, "id": pkg})
+}
+
+// publication is what a publish brings, checked: the version, the file of the tarball, the one tag, the bytes of the tarball and the manifest of the version as it is kept.
+type publication struct {
+	version, file, tag string
+	data, manifest     []byte
+}
+
+// parsePublication checks a packument that brings one tarball. It returns the status and the reason when the publish cannot be taken.
+func parsePublication(pkg string, d doc) (pub publication, code int, why string) {
+	raw, at, pub, code, why := publicationNames(pkg, d)
+	if why != "" {
+		return pub, code, why
+	}
+	v := pub.version
+	data, err := base64.StdEncoding.DecodeString(at.Data)
+	if err != nil || len(data) == 0 {
+		return pub, http.StatusBadRequest, "the data of the attachment is not base64"
+	}
+	if at.Length != 0 && at.Length != int64(len(data)) {
+		return pub, http.StatusBadRequest, "the length of the attachment is not that of its data"
+	}
+	in, err := inspect(data)
+	if err != nil {
+		return pub, http.StatusBadRequest, err.Error()
+	}
+	if in.name != pkg || in.version != v {
+		return pub, http.StatusBadRequest, fmt.Sprintf("the package.json in the tarball names %s@%s, the publish names %s@%s", in.name, in.version, pkg, v)
+	}
+	pub.data = data
+	pub.manifest, code, why = publicationManifest(pkg, v, raw, data, in)
+	return pub, code, why
+}
+
+// publicationNames checks what a packument names: the package, the one attachment and its file name, the manifest of the version, and the one tag.
+func publicationNames(pkg string, d doc) (raw json.RawMessage, at attachment, pub publication, code int, why string) {
+	if !validName(pkg, true) {
+		return raw, at, pub, http.StatusBadRequest, "a name to publish is lower case, with a-z 0-9 . _ ~ - (and a scope: @scope/name)"
 	}
 	if len(d.Attachments) != 1 {
-		fail(w, http.StatusBadRequest, "one tarball to a publish (a provenance attachment is not taken)")
-		return
+		return raw, at, pub, http.StatusBadRequest, "one tarball to a publish (a provenance attachment is not taken)"
 	}
 	var file string
-	var at attachment
 	for file, at = range d.Attachments {
 	}
 	// npm names the attachment with the whole name, the scope too ("@corp/demo-1.0.0.tgz"); the file of the tarball has the part after the scope.
 	v, found := version(pkg, strings.TrimPrefix(file, strings.TrimSuffix(pkg, unscoped(pkg))))
 	if !found || file != pkg+"-"+v+".tgz" {
-		fail(w, http.StatusBadRequest, fmt.Sprintf("the attachment %q is not <name>-<version>.tgz of this package", file))
-		return
+		return raw, at, pub, http.StatusBadRequest, fmt.Sprintf("the attachment %q is not <name>-<version>.tgz of this package", file)
 	}
-	file = tarball(pkg, v)
-	raw, found := d.Versions[v]
+	pub.version, pub.file = v, tarball(pkg, v)
+	raw, found = d.Versions[v]
 	if !found {
-		fail(w, http.StatusBadRequest, "the packument has no manifest of the version "+v)
-		return
+		return raw, at, pub, http.StatusBadRequest, "the packument has no manifest of the version " + v
 	}
 	if len(raw) > maxManifest {
-		fail(w, http.StatusRequestEntityTooLarge, "the manifest of a version is at most 4 MiB")
-		return
+		return raw, at, pub, http.StatusRequestEntityTooLarge, "the manifest of a version is at most 4 MiB"
 	}
 	if len(d.DistTags) != 1 {
-		fail(w, http.StatusBadRequest, "name one tag for the version: npm publish --tag <tag> (the default is latest)")
-		return
+		return raw, at, pub, http.StatusBadRequest, "name one tag for the version: npm publish --tag <tag> (the default is latest)"
 	}
-	var tag, tagged string
-	for tag, tagged = range d.DistTags {
+	var tagged string
+	for pub.tag, tagged = range d.DistTags {
 	}
-	if !validTag(tag) || tagged != v {
-		fail(w, http.StatusBadRequest, "the tag must be a word that is not a version, and must name the version that is published")
-		return
+	if !validTag(pub.tag) || tagged != v {
+		return raw, at, pub, http.StatusBadRequest, "the tag must be a word that is not a version, and must name the version that is published"
 	}
-	data, err := base64.StdEncoding.DecodeString(at.Data)
-	if err != nil || len(data) == 0 {
-		fail(w, http.StatusBadRequest, "the data of the attachment is not base64")
-		return
-	}
-	if at.Length != 0 && at.Length != int64(len(data)) {
-		fail(w, http.StatusBadRequest, "the length of the attachment is not that of its data")
-		return
-	}
-	in, err := inspect(data)
-	if err != nil {
-		fail(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if in.name != pkg || in.version != v {
-		fail(w, http.StatusBadRequest, fmt.Sprintf("the package.json in the tarball names %s@%s, the publish names %s@%s", in.name, in.version, pkg, v))
-		return
-	}
+	return raw, at, pub, 0, ""
+}
+
+// publicationManifest makes the manifest that is kept of a version, from the one the client sent: it must name this package and version and carry the hashes of the tarball, and what the registry
+// names itself is put in it and what is kept apart is left out.
+func publicationManifest(pkg, v string, raw json.RawMessage, data []byte, in inspected) (manifest []byte, code int, why string) {
 	man := map[string]json.RawMessage{}
 	if json.Unmarshal(raw, &man) != nil {
-		fail(w, http.StatusBadRequest, "the manifest of the version is not a JSON object")
-		return
+		return nil, http.StatusBadRequest, "the manifest of the version is not a JSON object"
 	}
 	var nm, vv string
 	_ = json.Unmarshal(man["name"], &nm)
 	_ = json.Unmarshal(man["version"], &vv)
 	if nm != pkg || vv != v {
-		fail(w, http.StatusBadRequest, fmt.Sprintf("the manifest names %s@%s, the publish names %s@%s", nm, vv, pkg, v))
-		return
+		return nil, http.StatusBadRequest, fmt.Sprintf("the manifest names %s@%s, the publish names %s@%s", nm, vv, pkg, v)
 	}
 	shasum, integrity := sums(data)
 	var dist struct {
@@ -253,8 +286,7 @@ func (p *NPM) add(w http.ResponseWriter, r *http.Request, q format.Request, pkg 
 	}
 	_ = json.Unmarshal(man["dist"], &dist)
 	if (dist.Shasum != "" && !strings.EqualFold(dist.Shasum, shasum)) || (dist.Integrity != "" && dist.Integrity != integrity) {
-		fail(w, http.StatusBadRequest, "the hash in dist is not that of the tarball")
-		return
+		return nil, http.StatusBadRequest, "the hash in dist is not that of the tarball"
 	}
 	for k := range man {
 		if strings.HasPrefix(k, "_") || k == "deprecated" || k == "readme" {
@@ -269,70 +301,76 @@ func (p *NPM) add(w http.ResponseWriter, r *http.Request, q format.Request, pkg 
 	if in.shrinkwrap {
 		man["_hasShrinkwrap"] = json.RawMessage("true")
 	}
-	manifest, _ := json.Marshal(man)
+	manifest, _ = json.Marshal(man)
 	if len(manifest) > maxManifest {
-		fail(w, http.StatusRequestEntityTooLarge, "the manifest of a version is at most 4 MiB")
-		return
+		return nil, http.StatusRequestEntityTooLarge, "the manifest of a version is at most 4 MiB"
 	}
+	return manifest, 0, ""
+}
 
-	// A version is never overwritten (docs/spec.md, R4): a registry whose lock files hold hashes must not change what a version is. The same bytes again are fine.
-	tpath := pkg + "/-/" + file
-	mpath := pkg + "/-/" + v + ".json"
-	have, exists, err := p.Lookup(ctx, q.Repo.Name, mpath)
+// addExisting answers a publish of a version that is there: the same bytes again are fine, other bytes are refused (docs/spec.md, R4): a registry whose lock files hold hashes must not change what a
+// version is. It says whether it answered.
+func (p *NPM) addExisting(w http.ResponseWriter, ctx context.Context, q format.Request, pkg, v, tpath, mpath string, data []byte) bool {
+	_, exists, err := p.Lookup(ctx, q.Repo.Name, mpath)
 	if err != nil {
 		p.unavailable(w)
-		return
+		return true
 	}
-	if exists {
-		tdig, _, err := p.Lookup(ctx, q.Repo.Name, tpath)
-		if err != nil {
-			p.unavailable(w)
-			return
-		}
-		_ = have
-		if want := hex.EncodeToString(sum256(data)); tdig == want {
-			ok(w, http.StatusOK, map[string]any{"ok": true, "id": pkg, "note": "the version is there with these bytes"})
-		} else {
-			fail(w, http.StatusConflict, fmt.Sprintf("you cannot publish over the previously published version %s@%s", pkg, v))
-		}
-		return
+	if !exists {
+		return false
 	}
+	tdig, _, err := p.Lookup(ctx, q.Repo.Name, tpath)
+	if err != nil {
+		p.unavailable(w)
+		return true
+	}
+	if want := hex.EncodeToString(sum256(data)); tdig == want {
+		ok(w, http.StatusOK, map[string]any{"ok": true, "id": pkg, "note": "the version is there with these bytes"})
+	} else {
+		fail(w, http.StatusConflict, fmt.Sprintf("you cannot publish over the previously published version %s@%s", pkg, v))
+	}
+	return true
+}
+
+// addTarball keeps the tarball of a version. It says false when it has answered.
+func (p *NPM) addTarball(w http.ResponseWriter, ctx context.Context, q format.Request, pkg, v, tpath string, data []byte) bool {
 	up, err := p.Blobs.Ingest(ctx, bytes.NewReader(data), "")
 	if err != nil {
 		p.unavailable(w)
-		return
+		return false
 	}
 	rec := &quiet{h: http.Header{}, code: 200}
 	p.Commit(rec, ctx, q, tpath, up, "application/octet-stream", "{}")
 	if rec.code >= 300 && rec.code != http.StatusConflict {
 		if rec.code == http.StatusRequestEntityTooLarge || rec.code == http.StatusInsufficientStorage {
 			fail(w, rec.code, "over the quota of the repository")
-			return
+			return false
 		}
 		p.unavailable(w)
-		return
+		return false
 	}
 	if rec.code == http.StatusConflict {
 		fail(w, http.StatusConflict, fmt.Sprintf("you cannot publish over the previously published version %s@%s", pkg, v))
-		return
+		return false
 	}
+	return true
+}
+
+// addManifest keeps the manifest of a version, with its tag. It says false when it has answered.
+func (p *NPM) addManifest(w http.ResponseWriter, ctx context.Context, q format.Request, mpath string, manifest []byte, tag string) bool {
 	mup, err := p.Blobs.Ingest(ctx, bytes.NewReader(manifest), "")
 	if err != nil {
 		p.unavailable(w)
-		return
+		return false
 	}
 	props, _ := json.Marshal(map[string]string{"tag." + tag: "1"})
-	rec = &quiet{h: http.Header{}, code: 200}
+	rec := &quiet{h: http.Header{}, code: 200}
 	p.Commit(rec, ctx, q, mpath, mup, mimeJSON, string(props))
 	if rec.code >= 300 {
 		p.unavailable(w)
-		return
+		return false
 	}
-	// The tag names this version only: it is taken off the others.
-	prefix := pkg + "/-/"
-	_, _ = p.DB.Exec(ctx, meta.S(`UPDATE components SET props = json_remove(props, ?) WHERE repo = ? AND substr(name, 1, ?) = ? AND name <> ? AND name LIKE '%.json'`,
-		"$.\"tag."+tag+"\"", q.Repo.Name, len(prefix), prefix, mpath))
-	ok(w, http.StatusCreated, map[string]any{"ok": true, "id": pkg})
+	return true
 }
 
 func sum256(b []byte) []byte {
