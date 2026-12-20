@@ -193,19 +193,7 @@ func (c *Rqlite) exec(ctx context.Context, first bool, stmts []Stmt) ([]int64, e
 	if err := c.ensure(ctx); err != nil {
 		return nil, err
 	}
-	var b [16]byte
-	_, _ = rand.Read(b[:]) // crypto/rand.Read does not fail (Go 1.24 and later)
-	id := hex.EncodeToString(b[:])
-	now := time.Now().Unix()
-	list := make([]Stmt, 0, 2*len(stmts)+2)
-	list = append(list, S(`INSERT INTO `+markTable+` (id, at, n) VALUES (?, ?, '')`, id, now))
-	for _, s := range stmts {
-		list = append(list, s, S(`UPDATE `+markTable+` SET n = n || changes() || ',' WHERE id = ?`, id))
-	}
-	if c.execs.Add(1)%markSweep == 0 {
-		list = append(list, S(`DELETE FROM `+markTable+` WHERE at < ?`, now-int64(markLife/time.Second)))
-	}
-
+	id, list := c.marked(stmts)
 	a, err := c.post(ctx, "/db/execute?transaction", list)
 	switch {
 	case err != nil:
@@ -216,33 +204,65 @@ func (c *Rqlite) exec(ctx context.Context, first bool, stmts []Stmt) ([]int64, e
 		return nil, err
 	case a.failed == 0 && strings.HasPrefix(a.msg, "UNIQUE constraint failed: "+markTable+"."):
 		// An earlier try of this very list was applied (rqlite's node sent it twice, or post did after no answer).
-		n, found, qerr := c.applied(ctx, id, len(stmts))
-		if qerr != nil {
-			return nil, qerr
-		}
-		if !found {
-			return nil, &Unavailable{"the list was refused as applied, and its mark is not there"}
-		}
-		return n, nil
+		return c.appliedBefore(ctx, id, len(stmts))
 	case a.failed == 0 && first && strings.Contains(a.msg, "no such table: "+markTable):
 		// Someone removed the table of the marks; nothing of the list ran. Make it again and send the list once more.
 		c.ready.Store(false)
 		return c.exec(ctx, false, stmts)
 	case a.failed > 0:
-		i := (a.failed - 1) / 2 // the statement of the caller's list (the updates of the mark after each never fail on their own)
-		if (a.failed-1)%2 == 0 {
-			for _, p := range refusals {
-				if strings.HasPrefix(a.msg, p) {
-					return nil, &Refused{Index: i, Why: stmts[i].Why, Msg: a.msg}
-				}
-			}
-		}
-		return nil, &Unavailable{fmt.Sprintf("statement %d: %s", i, a.msg)}
+		return nil, statementFailed(a, stmts)
 	case a.failed == 0:
 		return nil, &Unavailable{"the mark of the list: " + a.msg}
 	}
-	if len(a.results) != len(list) {
-		return nil, &Unavailable{fmt.Sprintf("%d results for %d statements", len(a.results), len(list))}
+	return rowsChanged(a, stmts, len(list))
+}
+
+// marked is the list that is sent for the statements: the mark of the list first, after each statement the update that writes how many rows it changed, and now and then the sweep of old marks.
+func (c *Rqlite) marked(stmts []Stmt) (id string, list []Stmt) {
+	var b [16]byte
+	_, _ = rand.Read(b[:]) // crypto/rand.Read does not fail (Go 1.24 and later)
+	id = hex.EncodeToString(b[:])
+	now := time.Now().Unix()
+	list = make([]Stmt, 0, 2*len(stmts)+2)
+	list = append(list, S(`INSERT INTO `+markTable+` (id, at, n) VALUES (?, ?, '')`, id, now))
+	for _, s := range stmts {
+		list = append(list, s, S(`UPDATE `+markTable+` SET n = n || changes() || ',' WHERE id = ?`, id))
+	}
+	if c.execs.Add(1)%markSweep == 0 {
+		list = append(list, S(`DELETE FROM `+markTable+` WHERE at < ?`, now-int64(markLife/time.Second)))
+	}
+	return id, list
+}
+
+// appliedBefore answers for a list that the database refused because its mark is there: what the mark says.
+func (c *Rqlite) appliedBefore(ctx context.Context, id string, k int) ([]int64, error) {
+	n, found, err := c.applied(ctx, id, k)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, &Unavailable{"the list was refused as applied, and its mark is not there"}
+	}
+	return n, nil
+}
+
+// statementFailed is the error for a statement of the list that failed: a refusal of the data when SQLite says so, else a failure of the database.
+func statementFailed(a answer, stmts []Stmt) error {
+	i := (a.failed - 1) / 2 // the statement of the caller's list (the updates of the mark after each never fail on their own)
+	if (a.failed-1)%2 == 0 {
+		for _, p := range refusals {
+			if strings.HasPrefix(a.msg, p) {
+				return &Refused{Index: i, Why: stmts[i].Why, Msg: a.msg}
+			}
+		}
+	}
+	return &Unavailable{fmt.Sprintf("statement %d: %s", i, a.msg)}
+}
+
+// rowsChanged reads how many rows each statement of the caller changed from the results of a list that ran.
+func rowsChanged(a answer, stmts []Stmt, sent int) ([]int64, error) {
+	if len(a.results) != sent {
+		return nil, &Unavailable{fmt.Sprintf("%d results for %d statements", len(a.results), sent)}
 	}
 	n := make([]int64, len(stmts))
 	for i := range stmts {
