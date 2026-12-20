@@ -327,13 +327,26 @@ func (c *Client) doTarget(ctx context.Context, method, target string, header htt
 		c.record("paused")
 		return nil, p
 	}
+	release, err := c.acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	resp, challenged, err := c.ask(ctx, method, target, header, release)
+	if err != nil {
+		return nil, err
+	}
+	return c.judge(ctx, resp, challenged, release)
+}
+
+// acquire waits for a slot (and for the next tick, when the rate is limited). release gives the slot back; it may be called more than once.
+func (c *Client) acquire(ctx context.Context) (release func(), err error) {
 	select {
 	case c.slots <- struct{}{}:
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
 	released := false
-	release := func() {
+	release = func() {
 		if !released {
 			released = true
 			<-c.slots
@@ -347,8 +360,13 @@ func (c *Client) doTarget(ctx context.Context, method, target string, header htt
 			return nil, ctx.Err()
 		}
 	}
-	resp, err := c.once(ctx, method, target, header, "")
-	challenged := false
+	return release, nil
+}
+
+// ask sends the request, and sends it again with a bearer token when the upstream answers 401 with a challenge that it can answer. challenged says whether it did. An error has given the slot back and
+// told the pause what it must.
+func (c *Client) ask(ctx context.Context, method, target string, header http.Header, release func()) (resp *http.Response, challenged bool, err error) {
+	resp, err = c.once(ctx, method, target, header, "")
 	if err == nil && resp.StatusCode == http.StatusUnauthorized {
 		scope, ok, cerr := c.challenge(ctx, resp)
 		if cerr != nil {
@@ -358,7 +376,7 @@ func (c *Client) doTarget(ctx context.Context, method, target string, header htt
 				c.fail(ctx, cerr.Error(), 0)
 				c.record("error")
 			}
-			return nil, cerr
+			return nil, false, cerr
 		}
 		if ok {
 			challenged = true
@@ -368,16 +386,28 @@ func (c *Client) doTarget(ctx context.Context, method, target string, header htt
 	}
 	if err != nil {
 		release()
-		if ctx.Err() != nil {
-			return nil, ctx.Err() // the caller went away: the upstream did nothing wrong
-		}
-		if errors.Is(err, ErrPrivate) {
-			return nil, ErrPrivate // the settings are wrong, the upstream did nothing: no pause
-		}
-		c.fail(ctx, err.Error(), 0)
-		c.record("error")
-		return nil, &FailError{Err: err}
+		return nil, challenged, c.sendFailed(ctx, err)
 	}
+	return resp, challenged, nil
+}
+
+// sendFailed is what a request that could not be sent or answered is told: the caller's own error when the caller went away, ErrPrivate when the settings are wrong (neither pauses the upstream),
+// else a FailError, and the pause.
+func (c *Client) sendFailed(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err() // the caller went away: the upstream did nothing wrong
+	}
+	if errors.Is(err, ErrPrivate) {
+		return ErrPrivate // the settings are wrong, the upstream did nothing: no pause
+	}
+	c.fail(ctx, err.Error(), 0)
+	c.record("error")
+	return &FailError{Err: err}
+}
+
+// judge decides what an answer means: credentials that were refused, a 429 or a 5xx are errors of the upstream (and give the slot back); any other answer is the caller's, and the slot is kept until
+// its body is closed.
+func (c *Client) judge(ctx context.Context, resp *http.Response, challenged bool, release func()) (*http.Response, error) {
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized && !challenged && c.hasCredentials():
 		// The credentials that every request carries were refused: it is the same for every name, so it is an error of the upstream's use, and pauses it.
