@@ -72,33 +72,41 @@ func (h *Raw) group(w http.ResponseWriter, r *http.Request, q format.Request) {
 // has says whether a member has the file: a hosted repository by its records, a proxy by its cache or, when the cache lacks it, by asking the upstream.
 func (h *Raw) has(ctx context.Context, l *settings.Repo, path string) (bool, error) {
 	name := h.name(path)
-	var a *asset
-	var err error
-	if name == path {
-		a, err = h.find(ctx, l.Name, path)
-	} else {
-		// A name that is more than one file (a module, an artifact): the repository has it when it holds a file below it.
-		var rows meta.Rows
-		prefix := name + "/"
-		if h.Layout != nil && h.Layout.AssetPrefix != nil {
-			prefix = h.Layout.AssetPrefix(name)
-		}
-		rows, err = h.DB.Query(ctx, meta.S(`SELECT 1 FROM assets WHERE repo = ? AND substr(path, 1, ?) = ? LIMIT 1`, l.Name, len(prefix), prefix))
-		if len(rows) > 0 {
-			a = &asset{}
-		}
-		if h.Layout != nil && h.Layout.Also != nil {
-			for _, p := range h.Layout.Also(name) {
-				if a != nil || err != nil {
-					break
-				}
-				a, err = h.find(ctx, l.Name, p)
-			}
-		}
-	}
+	a, err := h.hasRecorded(ctx, l, path, name)
 	if err != nil || a != nil || l.Kind != "proxy" {
 		return a != nil, err
 	}
+	return h.hasUpstream(ctx, l, path, name)
+}
+
+// hasRecorded looks for the file, or for a file below the name, in the records of the repository.
+func (h *Raw) hasRecorded(ctx context.Context, l *settings.Repo, path, name string) (*asset, error) {
+	if name == path {
+		return h.find(ctx, l.Name, path)
+	}
+	// A name that is more than one file (a module, an artifact): the repository has it when it holds a file below it.
+	prefix := name + "/"
+	if h.Layout != nil && h.Layout.AssetPrefix != nil {
+		prefix = h.Layout.AssetPrefix(name)
+	}
+	rows, err := h.DB.Query(ctx, meta.S(`SELECT 1 FROM assets WHERE repo = ? AND substr(path, 1, ?) = ? LIMIT 1`, l.Name, len(prefix), prefix))
+	var a *asset
+	if len(rows) > 0 {
+		a = &asset{}
+	}
+	if h.Layout != nil && h.Layout.Also != nil {
+		for _, p := range h.Layout.Also(name) {
+			if a != nil || err != nil {
+				break
+			}
+			a, err = h.find(ctx, l.Name, p)
+		}
+	}
+	return a, err
+}
+
+// hasUpstream asks the upstream of a proxy whether it has the file, unless it said lately that it has not.
+func (h *Raw) hasUpstream(ctx context.Context, l *settings.Repo, path, name string) (bool, error) {
 	cl, err := h.client(l)
 	if err != nil {
 		return false, err
@@ -200,73 +208,94 @@ func (h *Raw) proxyGet(w http.ResponseWriter, r *http.Request, q format.Request)
 		return
 	}
 	ctx := r.Context()
-	cl, err := h.client(q.Repo)
-	if err != nil {
-		if errors.Is(err, seal.ErrUnavailable) { // hsmgate cannot open the credential of the upstream: not the upstream's fault
-			fail(w, http.StatusServiceUnavailable, err.Error(), map[string]string{"code": "seal_unavailable"})
-			return
-		}
-		fail(w, http.StatusBadGateway, err.Error(), nil)
+	cl, old, ok := h.proxyOpen(ctx, w, q)
+	if !ok {
 		return
-	}
-	old, err := h.find(ctx, q.Repo.Name, path)
-	if err != nil {
-		h.unavailable(w, err)
-		return
-	}
-	if pol := q.Repo.Upstream.Policy(); old != nil && pol.BlockedDigest("sha256:"+old.digest) {
-		fail(w, http.StatusForbidden, "this file is on the block list of this repository (by its digest)", nil)
-		return
-	}
-	if h.Layout == nil {
-		// The format raw itself: the name is the path, and a path pattern on the block list refuses it.
-		if v, blocked := q.Repo.Upstream.Policy().Blocked(path, ""); blocked {
-			fail(w, http.StatusForbidden, v.Why, nil)
-			return
-		}
 	}
 	ttl := h.ttl(q.Repo.Upstream, path)
 	if old != nil && (ttl == 0 || h.nowUnix()-old.checked < int64(ttl/time.Second)) {
 		h.get(w, r, q) // what is in the cache and is still trusted: no word with the upstream (P3)
 		return
 	}
-	if old == nil {
-		if m, err := cl.Missed(ctx, "raw:"+path); err != nil {
-			h.unavailable(w, err)
-			return
-		} else if m {
-			fail(w, http.StatusNotFound, "no such file (the upstream said so lately)", nil)
-			return
-		}
-		if r.Method == http.MethodHead {
-			h.proxyHead(w, r, q, cl)
-			return
-		}
+	if old == nil && h.proxyUnknown(w, r, q, cl) {
+		return
 	}
 	leader, end, wait := h.Up.Flights.Join(q.Repo.Name + "/" + path)
 	if !leader {
-		// P2: one fetch, many readers. This one waits for the leader and then reads what it stored.
-		err := wait(ctx)
-		switch {
-		case ctx.Err() != nil:
-			return
-		case err == nil:
-			if a, _ := h.find(ctx, q.Repo.Name, path); a != nil {
-				h.get(w, r, q)
-				return
-			}
-			fail(w, http.StatusBadGateway, "the fetch of this file did not end well: try again", nil)
-		case errors.Is(err, errMissing):
-			fail(w, http.StatusNotFound, "no such file", nil)
-		default:
-			h.upstreamError(w, r, q, old, err)
-		}
+		h.proxyFollow(w, r, q, old, wait(ctx))
 		return
 	}
 	ferr, abort := h.fetch(w, r, q, cl, old)
 	end(ferr)
 	if abort {
 		panic(http.ErrAbortHandler) // the status has been sent: the only way to tell the client is to cut the connection
+	}
+}
+
+// proxyOpen gets the client of the upstream and the cached file, and refuses a file that the block list names. ok is false when the answer has been sent.
+func (h *Raw) proxyOpen(ctx context.Context, w http.ResponseWriter, q format.Request) (cl *upstream.Client, old *asset, ok bool) {
+	path := q.Path
+	cl, err := h.client(q.Repo)
+	if err != nil {
+		if errors.Is(err, seal.ErrUnavailable) { // hsmgate cannot open the credential of the upstream: not the upstream's fault
+			fail(w, http.StatusServiceUnavailable, err.Error(), map[string]string{"code": "seal_unavailable"})
+			return nil, nil, false
+		}
+		fail(w, http.StatusBadGateway, err.Error(), nil)
+		return nil, nil, false
+	}
+	old, err = h.find(ctx, q.Repo.Name, path)
+	if err != nil {
+		h.unavailable(w, err)
+		return nil, nil, false
+	}
+	if pol := q.Repo.Upstream.Policy(); old != nil && pol.BlockedDigest("sha256:"+old.digest) {
+		fail(w, http.StatusForbidden, "this file is on the block list of this repository (by its digest)", nil)
+		return nil, nil, false
+	}
+	if h.Layout == nil {
+		// The format raw itself: the name is the path, and a path pattern on the block list refuses it.
+		if v, blocked := q.Repo.Upstream.Policy().Blocked(path, ""); blocked {
+			fail(w, http.StatusForbidden, v.Why, nil)
+			return nil, nil, false
+		}
+	}
+	return cl, old, true
+}
+
+// proxyUnknown answers a request for a file that is not cached when the answer is already known: the upstream said lately that it has no such file, or the request is a HEAD. done is false when a fetch must follow.
+func (h *Raw) proxyUnknown(w http.ResponseWriter, r *http.Request, q format.Request, cl *upstream.Client) (done bool) {
+	m, err := cl.Missed(r.Context(), "raw:"+q.Path)
+	if err != nil {
+		h.unavailable(w, err)
+		return true
+	}
+	if m {
+		fail(w, http.StatusNotFound, "no such file (the upstream said so lately)", nil)
+		return true
+	}
+	if r.Method == http.MethodHead {
+		h.proxyHead(w, r, q, cl)
+		return true
+	}
+	return false
+}
+
+// proxyFollow answers a request that did not lead the fetch of its file (P2: one fetch, many readers): it waited for the leader, and reads what the leader stored.
+func (h *Raw) proxyFollow(w http.ResponseWriter, r *http.Request, q format.Request, old *asset, err error) {
+	ctx := r.Context()
+	switch {
+	case ctx.Err() != nil:
+	case err == nil:
+		if a, _ := h.find(ctx, q.Repo.Name, q.Path); a != nil {
+			h.get(w, r, q)
+			return
+		}
+		fail(w, http.StatusBadGateway, "the fetch of this file did not end well: try again", nil)
+	case errors.Is(err, errMissing):
+		fail(w, http.StatusNotFound, "no such file", nil)
+	default:
+		h.upstreamError(w, r, q, old, err)
 	}
 }
 
