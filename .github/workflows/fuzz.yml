@@ -1,12 +1,12 @@
 name: fuzz
-# Every fuzz target of the repository (tools/fuzz/run.py finds them): a few minutes on a pull request, a long run once a week.
+# Every fuzz target of the repository (tools/fuzz.py finds them; the one entry point, the same for every long runner): a few minutes on a pull request, a long run once a week.
 # A failing input is a fault: mend the code and keep the input in testdata/fuzz/<target>/ as a regression test. Never a lower time or a skipped target.
 on:
   pull_request:
   workflow_dispatch:
     inputs:
       time:
-        description: "fuzz time for each target (30m, 2h, ...)"
+        description: "fuzz time for all the targets together (30m, 2h, ...)"
         default: "30m"
   schedule:
     - cron: "37 3 * * 0"
@@ -24,16 +24,17 @@ jobs:
         with:
           go-version-file: go.mod
       # the saved inputs of testdata/fuzz and the seeds are replayed by `go test` in the ci workflow; here the targets are fuzzed
-      - name: "fuzz: 20 s for each target on a pull request, 10 min each on the weekly run, the input of a manual run otherwise"
+      - name: "fuzz: 400 s in all on a pull request, 10200 s on the weekly run, the input of a manual run otherwise"
         env:
           EVENT: ${{ github.event_name }}
           TIME_INPUT: ${{ inputs.time }}
-        run: python3 -I tools/fuzz/run.py --time "$(python3 -I tools/fuzz/time.py "$EVENT" "$TIME_INPUT")" --junit "$RUNNER_TEMP/fuzz.xml" --out "$RUNNER_TEMP/fuzz-out"
+        run: python3 -I tools/fuzz.py --seconds "$(python3 -I tools/fuzz/time.py "$EVENT" "$TIME_INPUT")" --corpus "$RUNNER_TEMP/fuzz-corpus" --crashes "$RUNNER_TEMP/fuzz-crashes" --junit "$RUNNER_TEMP/fuzz.xml"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: fuzz-results
           path: |
             ${{ runner.temp }}/fuzz.xml
-            ${{ runner.temp }}/fuzz-out
+            ${{ runner.temp }}/fuzz-crashes
+            ${{ runner.temp }}/fuzz-corpus
           if-no-files-found: error

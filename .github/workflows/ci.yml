@@ -75,6 +75,8 @@ jobs:
             echo "$arch: $a $b"
             [ "$a" = "$b" ] || { echo "::error::the build for $arch is not repeatable"; exit 1; }
           done
+      - name: the entry point of the fuzzing (tools/fuzz.py), on a small module with a target that passes and one that fails
+        run: python3 -I tools/fuzz/test_entry.py --junit "$RUNNER_TEMP/fuzz-entry.xml"
       - name: the scripts of the release, and the archives they make twice
         run: python3 -I tools/release/check.py --junit "$RUNNER_TEMP/release-checks.xml"
 
