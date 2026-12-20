@@ -504,3 +504,13 @@ func TestNPMLogin(t *testing.T) {
 		t.Fatalf("a locked account: %d", w.code)
 	}
 }
+
+// A document that the upstream gives for a package, and that is not the packument of a package (no versions), is a bad gateway, for the packument and for a tarball asked by its address.
+func TestNPMProxyPackumentThatIsNotAPackage(t *testing.T) {
+	up := newNPMUp(t)
+	up.docs["junk"] = map[string]any{"name": "junk"}
+	set := `{"repositories": [{"name": "pub", "format": "npm", "kind": "proxy", "upstream": {"url": "` + up.URL + `", "allow_private": true}}], "grants": []}`
+	r := newRig(t, set)
+	r.expect(r.get("/repository/pub/junk"), 502)
+	r.expect(r.get("/repository/pub/junk/-/junk-1.0.0.tgz"), 502)
+}
