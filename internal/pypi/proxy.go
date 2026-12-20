@@ -20,17 +20,20 @@ const maxIndex = 64 << 20 // the largest index of an upstream that is read
 
 // upIndex is what is read of an index in the JSON of PEP 691.
 type upIndex struct {
-	Files []struct {
-		Filename         string            `json:"filename"`
-		URL              string            `json:"url"`
-		Hashes           map[string]string `json:"hashes"`
-		RequiresPython   string            `json:"requires-python"`
-		Yanked           json.RawMessage   `json:"yanked"`
-		CoreMetadata     json.RawMessage   `json:"core-metadata"`
-		DistInfoMetadata json.RawMessage   `json:"dist-info-metadata"`
-		Size             int64             `json:"size"`
-		UploadTime       string            `json:"upload-time"`
-	} `json:"files"`
+	Files []upFile `json:"files"`
+}
+
+// upFile is a file of an index.
+type upFile struct {
+	Filename         string            `json:"filename"`
+	URL              string            `json:"url"`
+	Hashes           map[string]string `json:"hashes"`
+	RequiresPython   string            `json:"requires-python"`
+	Yanked           json.RawMessage   `json:"yanked"`
+	CoreMetadata     json.RawMessage   `json:"core-metadata"`
+	DistInfoMetadata json.RawMessage   `json:"dist-info-metadata"`
+	Size             int64             `json:"size"`
+	UploadTime       string            `json:"upload-time"`
 }
 
 // capture takes an answer into memory (the cached index of a proxy), up to maxIndex.
@@ -91,29 +94,47 @@ func (p *PyPI) proxyIndex(w http.ResponseWriter, r *http.Request, q format.Reque
 		return
 	}
 	idx, c, err := p.cached(r.Context(), r, q, project)
+	p.answerIndex(w, r, q, project, idx, c, err)
+}
+
+// answerIndex answers with the index that cached got (or its error, or the answer it got instead).
+func (p *PyPI) answerIndex(w http.ResponseWriter, r *http.Request, q format.Request, project string, idx *upIndex, c *capture, err error) {
 	if err != nil {
 		reply(w, http.StatusBadGateway, err.Error())
 		return
 	}
 	if idx == nil {
-		for _, k := range []string{"Retry-After"} {
-			if v := c.h.Get(k); v != "" {
-				w.Header().Set(k, v)
-			}
-		}
-		code := c.code
-		if code == 0 || c.full {
-			code = http.StatusBadGateway
-		}
-		reply(w, code, "the index of this project is not available: "+strings.TrimSpace(c.buf.String()))
+		indexMissing(w, c)
 		return
 	}
 	if v := c.h.Get("Warning"); v != "" {
 		w.Header().Set("Warning", v) // the copy is stale: the upstream could not be asked
 	}
+	files := p.indexEntries(idx, project, q.Repo.Upstream.Policy())
+	if len(files) == 0 {
+		reply(w, http.StatusNotFound, "no such project")
+		return
+	}
+	render(w, r, project, files)
+}
+
+// indexMissing answers a request for an index that the proxy could not get: with the status of the answer it got, and its Retry-After.
+func indexMissing(w http.ResponseWriter, c *capture) {
+	if v := c.h.Get("Retry-After"); v != "" {
+		w.Header().Set("Retry-After", v)
+	}
+	code := c.code
+	if code == 0 || c.full {
+		code = http.StatusBadGateway
+	}
+	reply(w, code, "the index of this project is not available: "+strings.TrimSpace(c.buf.String()))
+}
+
+// indexEntries are the files of the project that the upstream's index names and the policy lets through: a name once (the first), a hash of 64 characters, no version held back by the cooldown, no digest
+// on the block list.
+func (p *PyPI) indexEntries(idx *upIndex, project string, pol *policy.Policy) []entry {
 	var files []entry
 	seen := map[string]bool{}
-	pol := q.Repo.Upstream.Policy()
 	for _, f := range idx.Files {
 		fp, ok := parseFilename(f.Filename)
 		sha := strings.ToLower(f.Hashes["sha256"])
@@ -124,30 +145,37 @@ func (p *PyPI) proxyIndex(w http.ResponseWriter, r *http.Request, q format.Reque
 			continue // held back by the cooldown or the block list: not in the index
 		}
 		seen[f.Filename] = true
-		e := entry{Filename: f.Filename, SHA256: sha, Size: f.Size, RequiresPython: f.RequiresPython, UploadTime: f.UploadTime}
-		if y := strings.TrimSpace(string(f.Yanked)); y != "" && y != "false" {
-			e.Yanked = true
-			var reason string
-			if json.Unmarshal(f.Yanked, &reason) == nil {
-				e.YankedReason = reason
+		files = append(files, indexEntry(f, sha))
+	}
+	return files
+}
+
+// indexEntry is a file of an index as the repository tells it: yanked (with the reason, when the upstream gave a string), and with a .metadata file (PEP 658) when either field names one.
+func indexEntry(f upFile, sha string) entry {
+	e := entry{Filename: f.Filename, SHA256: sha, Size: f.Size, RequiresPython: f.RequiresPython, UploadTime: f.UploadTime}
+	if present(f.Yanked) {
+		e.Yanked = true
+		var reason string
+		if json.Unmarshal(f.Yanked, &reason) == nil {
+			e.YankedReason = reason
+		}
+	}
+	for _, m := range []json.RawMessage{f.CoreMetadata, f.DistInfoMetadata} {
+		if present(m) && !e.Metadata {
+			e.Metadata = true
+			var h map[string]string
+			if json.Unmarshal(m, &h) == nil {
+				e.MetadataSHA256 = strings.ToLower(h["sha256"])
 			}
 		}
-		for _, m := range []json.RawMessage{f.CoreMetadata, f.DistInfoMetadata} {
-			if y := strings.TrimSpace(string(m)); y != "" && y != "false" && !e.Metadata {
-				e.Metadata = true
-				var h map[string]string
-				if json.Unmarshal(m, &h) == nil {
-					e.MetadataSHA256 = strings.ToLower(h["sha256"])
-				}
-			}
-		}
-		files = append(files, e)
 	}
-	if len(files) == 0 {
-		reply(w, http.StatusNotFound, "no such project")
-		return
-	}
-	render(w, r, project, files)
+	return e
+}
+
+// present says whether a field of an index is there and is not false.
+func present(v json.RawMessage) bool {
+	s := strings.TrimSpace(string(v))
+	return s != "" && s != "false"
 }
 
 // source says where a proxied file comes from: the index of a project is the upstream's simple page asked for in JSON; a file is at the address that index names, with the hash it names.
