@@ -115,3 +115,32 @@ func TestTheServicePasswordFromTheDatabase(t *testing.T) {
 		t.Fatal("a password is in the log")
 	}
 }
+
+// The audit of a delete holds the name, cut at 200 bytes: a name is what a client chose.
+func TestCredentialDeleteAuditsALongNameCut(t *testing.T) {
+	r := newRig(t)
+	r.sealed()
+	name := "upstream/" + strings.Repeat("n", 300)
+	r.want(204, "DELETE", "/api/v1/credentials/"+name, r.admin, "")
+	rows := r.auditRows("credential.delete")
+	if len(rows) == 0 || rows[0].Detail != name[:200] {
+		t.Fatalf("%v", rows)
+	}
+}
+
+// A call that the method does not fit says which methods it takes.
+func TestCredentialsSayWhichMethodsTheyTake(t *testing.T) {
+	r := newRig(t)
+	r.sealed()
+	for _, c := range []struct{ method, path, allow string }{
+		{"POST", "/api/v1/credentials", "GET"},
+		{"DELETE", "/api/v1/credentials", "GET"},
+		{"GET", "/api/v1/credentials/ldap", "PUT, DELETE"},
+		{"POST", "/api/v1/credentials/upstream/hub", "PUT, DELETE"},
+	} {
+		h, b := r.want(405, c.method, c.path, r.admin, "")
+		if h.Get("Allow") != c.allow || !strings.Contains(string(b), "this call takes "+c.allow) {
+			t.Fatalf("%s %s: %v %s", c.method, c.path, h, b)
+		}
+	}
+}
