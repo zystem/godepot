@@ -103,56 +103,36 @@ func (p *NPM) proxyDoc(w http.ResponseWriter, r *http.Request, q format.Request,
 		return
 	}
 	if d == nil {
-		if v := c.h.Get("Retry-After"); v != "" {
-			w.Header().Set("Retry-After", v)
-		}
-		code := c.code
-		if code == 0 || c.full {
-			code = http.StatusBadGateway
-		}
-		fail(w, code, "the packument of this package is not available: "+strings.TrimSpace(c.buf.String()))
+		docUnavailable(w, c)
 		return
 	}
+	p.answerDoc(w, r, q, t, d, c)
+}
+
+// docUnavailable answers for a packument that the upstream did not give: its own status (502 when it gave none, or too much), and its Retry-After.
+func docUnavailable(w http.ResponseWriter, c *capture) {
+	if v := c.h.Get("Retry-After"); v != "" {
+		w.Header().Set("Retry-After", v)
+	}
+	code := c.code
+	if code == 0 || c.full {
+		code = http.StatusBadGateway
+	}
+	fail(w, code, "the packument of this package is not available: "+strings.TrimSpace(c.buf.String()))
+}
+
+// answerDoc writes the packument or the tags that a client may see of the upstream's document d.
+func (p *NPM) answerDoc(w http.ResponseWriter, r *http.Request, q format.Request, t target, d *upDoc, c *capture) {
 	extra := http.Header{}
 	if v := c.h.Get("Warning"); v != "" {
 		extra.Set("Warning", v) // the copy is stale: the upstream could not be asked
 	}
-	root := base(r, q)
-	pol := q.Repo.Upstream.Policy()
-	versions := map[string]json.RawMessage{}
-	for v, raw := range d.Versions {
-		var uv upVersion
-		if json.Unmarshal(raw, &uv) != nil || uv.Name != t.pkg || uv.Version != v || !validVersion(v) {
-			continue
-		}
-		if !pol.Version(t.pkg, v, published(d, v), p.now()).OK {
-			continue // held back by the cooldown or the block list: not in the document
-		}
-		var m map[string]json.RawMessage
-		_ = json.Unmarshal(raw, &m)
-		var dist map[string]json.RawMessage
-		_ = json.Unmarshal(m["dist"], &dist)
-		u, _ := json.Marshal(root + t.pkg + "/-/" + tarball(t.pkg, v))
-		dist["tarball"] = u
-		m["dist"], _ = json.Marshal(dist)
-		versions[v], _ = json.Marshal(m)
-	}
+	versions := p.shown(d, t.pkg, base(r, q), q.Repo.Upstream.Policy())
 	if len(versions) == 0 {
 		fail(w, http.StatusNotFound, "no such package")
 		return
 	}
-	tags := map[string]string{}
-	for tag, v := range d.DistTags {
-		if _, ok := versions[v]; ok {
-			tags[tag] = v
-		}
-	}
-	if _, ok := tags["latest"]; !ok && d.DistTags["latest"] != "" {
-		// The latest is held back: the highest version that is left (and is no prerelease, if any is not) takes its place, so that a plain install gets something.
-		if v := highest(versions); v != "" {
-			tags["latest"] = v
-		}
-	}
+	tags := shownTags(d.DistTags, versions)
 	if t.kind == kTags {
 		b, _ := json.Marshal(tags)
 		send(w, r, b, false, extra)
@@ -166,6 +146,55 @@ func (p *NPM) proxyDoc(w http.ResponseWriter, r *http.Request, q format.Request,
 	send(w, r, b, wantsAbbrev(r), extra)
 }
 
+// shown is the versions of the upstream's document that a client may see, each with the address of its tarball made ours: those that the manifest names as this package and version, and that the
+// policy does not hold back (the cooldown, the block list).
+func (p *NPM) shown(d *upDoc, pkg, root string, pol *policy.Policy) map[string]json.RawMessage {
+	versions := map[string]json.RawMessage{}
+	for v, raw := range d.Versions {
+		var uv upVersion
+		if json.Unmarshal(raw, &uv) != nil || uv.Name != pkg || uv.Version != v || !validVersion(v) {
+			continue
+		}
+		if !pol.Version(pkg, v, published(d, v), p.now()).OK {
+			continue // held back by the cooldown or the block list: not in the document
+		}
+		versions[v] = ours(raw, root+pkg+"/-/"+tarball(pkg, v))
+	}
+	return versions
+}
+
+// ours is a version's manifest with the address of its tarball replaced by ours (a manifest with no dist gets one).
+func ours(raw json.RawMessage, address string) json.RawMessage {
+	var m map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &m)
+	var dist map[string]json.RawMessage
+	_ = json.Unmarshal(m["dist"], &dist)
+	if dist == nil {
+		dist = map[string]json.RawMessage{}
+	}
+	dist["tarball"], _ = json.Marshal(address)
+	m["dist"], _ = json.Marshal(dist)
+	out, _ := json.Marshal(m)
+	return out
+}
+
+// shownTags is the tags of the upstream that name a version that is shown. When the latest is held back, the highest version that is left (and is no prerelease, if any is not) takes its place, so
+// that a plain install gets something.
+func shownTags(distTags map[string]string, versions map[string]json.RawMessage) map[string]string {
+	tags := map[string]string{}
+	for tag, v := range distTags {
+		if _, ok := versions[v]; ok {
+			tags[tag] = v
+		}
+	}
+	if _, ok := tags["latest"]; !ok && distTags["latest"] != "" {
+		if v := highest(versions); v != "" {
+			tags["latest"] = v
+		}
+	}
+	return tags
+}
+
 // source says where a proxied file comes from: the packument of a package is the upstream's own, asked for in the abbreviated form (what an install needs, and much smaller); a tarball is at the
 // address that packument names, with the hash it names.
 func (p *NPM) source(ctx context.Context, h *raw.Raw, q format.Request, path string) (*raw.Source, error) {
@@ -175,21 +204,34 @@ func (p *NPM) source(ctx context.Context, h *raw.Raw, q format.Request, path str
 	}
 	switch t.kind {
 	case kCached:
-		if q.Repo.Upstream != nil && q.Repo.Upstream.Cooldown != nil {
-			// A cooldown needs the time of each version, which only the full packument has.
-			return &raw.Source{Path: t.pkg, Header: http.Header{"Accept": {mimeJSON}}}, nil
-		}
-		return &raw.Source{Path: t.pkg, Header: http.Header{"Accept": {mimeAbbrev + ", " + mimeJSON + "; q=0.8"}}}, nil
+		return packumentSource(q, t.pkg), nil
 	case kTarball:
-	default:
-		return nil, raw.ErrNoSource
+		return p.tarballSource(ctx, q, t)
 	}
+	return nil, raw.ErrNoSource
+}
+
+// packumentSource asks for the abbreviated packument, or for the full one when a cooldown needs the time of each version, which only the full one has.
+func packumentSource(q format.Request, pkg string) *raw.Source {
+	if q.Repo.Upstream != nil && q.Repo.Upstream.Cooldown != nil {
+		return &raw.Source{Path: pkg, Header: http.Header{"Accept": {mimeJSON}}}
+	}
+	return &raw.Source{Path: pkg, Header: http.Header{"Accept": {mimeAbbrev + ", " + mimeJSON + "; q=0.8"}}}
+}
+
+// tarballSource is the address and the hash that the cached packument names for a tarball.
+func (p *NPM) tarballSource(ctx context.Context, q format.Request, t target) (*raw.Source, error) {
 	v, _ := version(t.pkg, t.file)
 	r, _ := http.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
 	d, c, err := p.cached(ctx, r, q, t.pkg)
 	if err != nil {
 		return nil, err
 	}
+	return namedBy(d, c, t.pkg, v)
+}
+
+// namedBy is the source that the packument d (or, when there is none, the answer c that was got instead) gives for the version v of the package.
+func namedBy(d *upDoc, c *capture, pkg, v string) (*raw.Source, error) {
 	if d == nil {
 		if c != nil && (c.code == http.StatusNotFound || c.code == 0) {
 			return nil, raw.ErrNoSource
@@ -197,9 +239,10 @@ func (p *NPM) source(ctx context.Context, h *raw.Raw, q format.Request, path str
 		return nil, errors.New("the packument of the package is not available")
 	}
 	var uv upVersion
-	if json.Unmarshal(d.Versions[v], &uv) != nil || uv.Name != t.pkg || uv.Version != v || uv.Dist.Tarball == "" {
+	if json.Unmarshal(d.Versions[v], &uv) != nil || uv.Name != pkg || uv.Version != v || uv.Dist.Tarball == "" {
 		return nil, raw.ErrNoSource
 	}
+	var err error
 	s := &raw.Source{URL: uv.Dist.Tarball}
 	if s.Also, err = named(uv.Dist.Integrity, uv.Dist.Shasum); err != nil {
 		return nil, err
