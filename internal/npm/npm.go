@@ -136,24 +136,59 @@ func (p *NPM) Serve(w http.ResponseWriter, r *http.Request, q format.Request) {
 	}
 }
 
+// hostedCall is what a hosted repository does for a request.
+type hostedCall int
+
+const (
+	callRefuse     hostedCall = iota // 405: the method is not for this address
+	callDoc                          // the packument, or the tags
+	callPublish                      // PUT of a packument
+	callPublishRev                   // PUT of a packument with a revision
+	callUnpublish                    // DELETE of a package or of a tarball
+	callTarball                      // the bytes of a tarball
+	callTag                          // PUT or DELETE of a tag
+)
+
+type routeKey struct{ kind, method string }
+
+// hostedCalls is what a hosted repository does for a method on an address of a kind; what is not here is refused.
+var hostedCalls = map[routeKey]hostedCall{
+	{kPackument, http.MethodGet}:  callDoc,
+	{kPackument, http.MethodHead}: callDoc,
+	{kPackument, http.MethodPut}:  callPublish,
+	{kRev, http.MethodPut}:        callPublishRev,
+	{kRev, http.MethodDelete}:     callUnpublish,
+	{kTarRev, http.MethodDelete}:  callUnpublish,
+	{kTarball, http.MethodGet}:    callTarball,
+	{kTarball, http.MethodHead}:   callTarball,
+	{kTags, http.MethodGet}:       callDoc,
+	{kTags, http.MethodHead}:      callDoc,
+	{kTags, http.MethodPut}:       callTag,
+	{kTags, http.MethodDelete}:    callTag,
+}
+
+// hostedRoute says what a hosted repository does for a method on an address of this kind. A tag is changed only at an address that names it.
+func hostedRoute(t target, method string) hostedCall {
+	c := hostedCalls[routeKey{t.kind, method}]
+	if c == callTag && t.file == "" {
+		return callRefuse
+	}
+	return c
+}
+
 func (p *NPM) hosted(w http.ResponseWriter, r *http.Request, q format.Request, t target) {
-	read := r.Method == http.MethodGet || r.Method == http.MethodHead
-	switch {
-	case t.kind == kPackument && read:
+	switch hostedRoute(t, r.Method) {
+	case callDoc:
 		p.hostedDoc(w, r, q, t)
-	case t.kind == kPackument && r.Method == http.MethodPut:
+	case callPublish:
 		p.publish(w, r, q, t.pkg, "")
-	case t.kind == kRev && r.Method == http.MethodPut:
+	case callPublishRev:
 		p.publish(w, r, q, t.pkg, t.rev)
-	case t.kind == kRev && r.Method == http.MethodDelete:
+	case callUnpublish:
 		p.unpublish(w, r, q, t)
-	case t.kind == kTarRev && r.Method == http.MethodDelete:
-		p.unpublish(w, r, q, t)
-	case t.kind == kTarball && read:
+	case callTarball:
 		p.Raw.Serve(w, r, q)
-	case t.kind == kTags && read:
-		p.hostedDoc(w, r, q, t)
-	case t.kind == kTags && (r.Method == http.MethodPut || r.Method == http.MethodDelete) && t.file != "":
+	case callTag:
 		p.tag(w, r, q, t)
 	default:
 		w.Header().Set("Allow", "GET, HEAD, PUT, DELETE")
