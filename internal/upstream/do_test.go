@@ -27,6 +27,15 @@ type dscript struct {
 	hit           func() // called when the main resource is asked, before it answers
 }
 
+// dlogMu guards the log of a test: the server and the database write to it from other goroutines.
+var dlogMu sync.Mutex
+
+func dlogAdd(log *[]string, line string) {
+	dlogMu.Lock()
+	defer dlogMu.Unlock()
+	*log = append(*log, line)
+}
+
 var dserver struct {
 	mu  sync.Mutex
 	s   dscript
@@ -37,7 +46,7 @@ func dhandler(w http.ResponseWriter, r *http.Request) {
 	dserver.mu.Lock()
 	s, log := dserver.s, dserver.log
 	dserver.mu.Unlock()
-	*log = append(*log, fmt.Sprint("server ", r.Method, " ", r.URL.Path, " bearer=", strings.HasPrefix(r.Header.Get("Authorization"), "Bearer "), " x=", r.Header.Get("X-A")))
+	dlogAdd(log, fmt.Sprint("server ", r.Method, " ", r.URL.Path, " bearer=", strings.HasPrefix(r.Header.Get("Authorization"), "Bearer "), " x=", r.Header.Get("X-A")))
 	if r.URL.Path == "/token" {
 		if s.tokenCode == 0 {
 			if hj, ok := w.(http.Hijacker); ok {
@@ -77,7 +86,7 @@ type ddb struct {
 }
 
 func (d *ddb) Query(_ context.Context, s meta.Stmt) (meta.Rows, error) {
-	*d.log = append(*d.log, "query "+strings.Fields(s.SQL)[1])
+	dlogAdd(d.log, "query "+strings.Fields(s.SQL)[1])
 	if d.paused && strings.Contains(s.SQL, "pause_until, last_error") {
 		return meta.Rows{{int64(9999999999), "earlier"}}, nil
 	}
@@ -86,7 +95,7 @@ func (d *ddb) Query(_ context.Context, s meta.Stmt) (meta.Rows, error) {
 
 func (d *ddb) Exec(_ context.Context, stmts ...meta.Stmt) ([]int64, error) {
 	for _, s := range stmts {
-		*d.log = append(*d.log, "exec "+strings.Fields(s.SQL)[0]+" "+strings.Join(strings.Fields(s.SQL)[1:3], " ")+fmt.Sprint(s.Args))
+		dlogAdd(d.log, "exec "+strings.Fields(s.SQL)[0]+" "+strings.Join(strings.Fields(s.SQL)[1:3], " ")+fmt.Sprint(s.Args))
 	}
 	return make([]int64, len(stmts)), nil
 }
@@ -159,6 +168,8 @@ func (c dcase) run(t *testing.T, srv *httptest.Server) dresult {
 		method = "GET"
 	}
 	resp, err := cl.doTarget(ctx, method, cl.base.String()+"/v/x", http.Header{"X-A": {"1"}})
+	dlogMu.Lock()
+	defer dlogMu.Unlock()
 	return dresult{resp, err, strings.Join(lines, "\n"), cl, m}
 }
 
