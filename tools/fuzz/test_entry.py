@@ -61,6 +61,12 @@ class Parts(unittest.TestCase):
         self.assertEqual(fuzz.progress(out), (4, 1700))
         self.assertEqual(fuzz.progress("no progress"), (0, 0))
 
+    def test_progress_after_the_first_minute(self):
+        # Go prints a duration: 59s, 1m0s, 1m3s, 1h0m0s, 1h2m3s. Read as seconds only, a run of an hour was measured as 59 seconds.
+        for text, seconds in (("59s", 59), ("1m0s", 60), ("1m3s", 63), ("3m25s", 205), ("1h0m0s", 3600), ("1h2m3s", 3723)):
+            out = f"fuzz: elapsed: 0s, execs: 0 (0/sec)\nfuzz: elapsed: {text}, execs: 900 (3/sec), new interesting: 0 (total: 5)\n"
+            self.assertEqual(fuzz.progress(out), (seconds, 900), text)
+
     def test_plan(self):
         self.assertEqual(fuzz.plan(100, 4), 25)
         self.assertEqual(fuzz.plan(101, 4), 25)

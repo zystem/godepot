@@ -23,7 +23,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-PROGRESS = re.compile(r"fuzz: elapsed: (\d+)s, execs: (\d+)")
+# `go test -fuzz` prints the time as a Go duration: 59s, then 1m0s, 1m3s, and 1h0m0s after an hour.
+PROGRESS = re.compile(r"fuzz: elapsed: (?:(\d+)h)?(?:(\d+)m)?(\d+)s, execs: (\d+)")
 ENOUGH = 0.9
 
 
@@ -44,8 +45,8 @@ def progress(output: str) -> tuple[int, int]:
     found = PROGRESS.findall(output)
     if not found:
         return 0, 0
-    seconds, execs = found[-1]
-    return int(seconds), int(execs)
+    hours, minutes, seconds, execs = found[-1]
+    return int(hours or 0) * 3600 + int(minutes or 0) * 60 + int(seconds), int(execs)
 
 
 def plan(seconds: int, count: int) -> int:
