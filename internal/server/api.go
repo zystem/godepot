@@ -217,55 +217,67 @@ func (s *Server) tokens(w http.ResponseWriter, r *http.Request, p *auth.Principa
 	}
 	switch r.Method {
 	case http.MethodGet:
-		account := p.Account
-		if q := r.URL.Query().Get("account"); q != "" && q != p.Account {
-			if !s.admin(w, r, p, "token.list") {
-				return
-			}
-			account = q
-		} else if r.URL.Query().Get("all") == "1" {
-			if !s.admin(w, r, p, "token.list") {
-				return
-			}
-			account = ""
-		}
-		list, err := s.Auth.Tokens(r.Context(), account)
-		if err != nil {
-			fail(w, http.StatusServiceUnavailable, "the database is not available: try again")
-			return
-		}
-		reply(w, http.StatusOK, map[string]any{"items": list})
+		s.listTokens(w, r, p)
 	case http.MethodPost:
-		var body struct {
-			Account     string       `json:"account"`
-			Scope       []auth.Grant `json:"scope"`
-			LifeSeconds int64        `json:"life_seconds"`
-			Note        string       `json:"note"`
-		}
-		if !readJSON(w, r, &body) {
-			return
-		}
-		if body.Account == "" {
-			body.Account = p.Account
-		}
-		if body.Account != p.Account && !s.admin(w, r, p, "token.create") {
-			return
-		}
-		tok, info, err := s.Auth.CreateToken(r.Context(), body.Account, body.Scope, time.Duration(body.LifeSeconds)*time.Second, body.Note)
-		switch {
-		case errors.Is(err, auth.ErrNoAccount):
-			fail(w, http.StatusNotFound, "no such account (or it is disabled)")
-		case err != nil && !isUnavailable(err):
-			fail(w, http.StatusBadRequest, err.Error())
-		case err != nil:
-			fail(w, http.StatusServiceUnavailable, "the database is not available: try again")
-		default:
-			s.Audit.Record(r.Context(), s.event(r, p, "token.create", audit.OK, info.ID+" for "+info.Account+" until "+time.Unix(info.Expires, 0).UTC().Format(time.RFC3339)))
-			w.Header().Set("Cache-Control", "no-store")
-			reply(w, http.StatusCreated, map[string]any{"token": tok, "info": info, "note": "this is the only time the token is shown"})
-		}
+		s.makeToken(w, r, p)
 	default:
 		fail(w, http.StatusMethodNotAllowed, "GET or POST")
+	}
+}
+
+// tokenListing says whose tokens a list asks for, and whether that needs an admin: the caller's own by default, the account of "account", every account's when "all" is 1 (and "account" is not another one's).
+func tokenListing(own, account, all string) (whose string, needsAdmin bool) {
+	switch {
+	case account != "" && account != own:
+		return account, true
+	case all == "1":
+		return "", true
+	}
+	return own, false
+}
+
+func (s *Server) listTokens(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	q := r.URL.Query()
+	account, needsAdmin := tokenListing(p.Account, q.Get("account"), q.Get("all"))
+	if needsAdmin && !s.admin(w, r, p, "token.list") {
+		return
+	}
+	list, err := s.Auth.Tokens(r.Context(), account)
+	if err != nil {
+		fail(w, http.StatusServiceUnavailable, "the database is not available: try again")
+		return
+	}
+	reply(w, http.StatusOK, map[string]any{"items": list})
+}
+
+func (s *Server) makeToken(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	var body struct {
+		Account     string       `json:"account"`
+		Scope       []auth.Grant `json:"scope"`
+		LifeSeconds int64        `json:"life_seconds"`
+		Note        string       `json:"note"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if body.Account == "" {
+		body.Account = p.Account
+	}
+	if body.Account != p.Account && !s.admin(w, r, p, "token.create") {
+		return
+	}
+	tok, info, err := s.Auth.CreateToken(r.Context(), body.Account, body.Scope, time.Duration(body.LifeSeconds)*time.Second, body.Note)
+	switch {
+	case errors.Is(err, auth.ErrNoAccount):
+		fail(w, http.StatusNotFound, "no such account (or it is disabled)")
+	case err != nil && !isUnavailable(err):
+		fail(w, http.StatusBadRequest, err.Error())
+	case err != nil:
+		fail(w, http.StatusServiceUnavailable, "the database is not available: try again")
+	default:
+		s.Audit.Record(r.Context(), s.event(r, p, "token.create", audit.OK, info.ID+" for "+info.Account+" until "+time.Unix(info.Expires, 0).UTC().Format(time.RFC3339)))
+		w.Header().Set("Cache-Control", "no-store")
+		reply(w, http.StatusCreated, map[string]any{"token": tok, "info": info, "note": "this is the only time the token is shown"})
 	}
 }
 

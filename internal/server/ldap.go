@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -217,65 +218,83 @@ func (s *Server) directoryCA(w http.ResponseWriter, r *http.Request, p *auth.Pri
 	if !s.admin(w, r, p, action) {
 		return
 	}
-	down := func() { fail(w, http.StatusServiceUnavailable, "the database is not available: try again") }
 	switch r.Method {
 	case http.MethodGet:
-		stored, by, at, err := s.Auth.DirectoryCA(r.Context())
-		if err != nil {
-			down()
-			return
-		}
-		out := map[string]any{"certificates": []ldapauth.Certificate{}}
-		if stored != nil {
-			certs, err := ldapauth.ParseCA(stored)
-			if err != nil {
-				fail(w, http.StatusInternalServerError, "what is stored cannot be read: set it again")
-				return
-			}
-			out = map[string]any{"certificates": ldapauth.Describe(certs), "pem": string(stored), "set_by": by, "set_at": at.Unix()}
-		}
-		reply(w, http.StatusOK, out)
+		s.readDirectoryCA(w, r)
 	case http.MethodDelete:
 		if err := s.Auth.SetDirectoryCA(r.Context(), nil, p.Account); err != nil {
-			down()
+			storeDown(w)
 			return
 		}
 		s.Audit.Record(r.Context(), s.event(r, p, action, audit.OK, "removed"))
 		w.WriteHeader(http.StatusNoContent)
 	case http.MethodPut:
-		body, err := io.ReadAll(io.LimitReader(r.Body, ldapauth.MaxCA+1))
-		if err != nil {
-			fail(w, http.StatusBadRequest, "the body cannot be read")
-			return
-		}
-		certs, err := ldapauth.ParseCA(body)
-		if err != nil {
-			fail(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		for _, c := range certs {
-			if s.Auth.Clock().After(c.NotAfter) {
-				fail(w, http.StatusBadRequest, fmt.Sprintf("the certificate %q ended on %s", c.Subject.String(), c.NotAfter.UTC().Format(time.DateOnly)))
-				return
-			}
-		}
-		// only the certificates are kept, without any text around them
-		var kept []byte
-		var sums []string
-		for _, c := range certs {
-			kept = append(kept, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Raw})...)
-		}
-		told := ldapauth.Describe(certs)
-		for _, c := range told {
-			sums = append(sums, c.SHA256)
-		}
-		if err := s.Auth.SetDirectoryCA(r.Context(), kept, p.Account); err != nil {
-			down()
-			return
-		}
-		s.Audit.Record(r.Context(), s.event(r, p, action, audit.OK, clip("sha256 "+strings.Join(sums, " "), 500)))
-		reply(w, http.StatusOK, map[string]any{"certificates": told})
+		s.putDirectoryCA(w, r, p, action)
 	}
+}
+
+func storeDown(w http.ResponseWriter) {
+	fail(w, http.StatusServiceUnavailable, "the database is not available: try again")
+}
+
+func (s *Server) readDirectoryCA(w http.ResponseWriter, r *http.Request) {
+	stored, by, at, err := s.Auth.DirectoryCA(r.Context())
+	if err != nil {
+		storeDown(w)
+		return
+	}
+	out := map[string]any{"certificates": []ldapauth.Certificate{}}
+	if stored != nil {
+		certs, err := ldapauth.ParseCA(stored)
+		if err != nil {
+			fail(w, http.StatusInternalServerError, "what is stored cannot be read: set it again")
+			return
+		}
+		out = map[string]any{"certificates": ldapauth.Describe(certs), "pem": string(stored), "set_by": by, "set_at": at.Unix()}
+	}
+	reply(w, http.StatusOK, out)
+}
+
+// givenCA reads the certificates that a PUT brings, and refuses a body that cannot be read, is not PEM, or holds a certificate that has ended. The text is what the caller is told.
+func (s *Server) givenCA(r *http.Request) ([]*x509.Certificate, string) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, ldapauth.MaxCA+1))
+	if err != nil {
+		return nil, "the body cannot be read"
+	}
+	certs, err := ldapauth.ParseCA(body)
+	if err != nil {
+		return nil, err.Error()
+	}
+	for _, c := range certs {
+		if s.Auth.Clock().After(c.NotAfter) {
+			return nil, fmt.Sprintf("the certificate %q ended on %s", c.Subject.String(), c.NotAfter.UTC().Format(time.DateOnly))
+		}
+	}
+	return certs, ""
+}
+
+func (s *Server) putDirectoryCA(w http.ResponseWriter, r *http.Request, p *auth.Principal, action string) {
+	certs, refusal := s.givenCA(r)
+	if refusal != "" {
+		fail(w, http.StatusBadRequest, refusal)
+		return
+	}
+	// only the certificates are kept, without any text around them
+	var kept []byte
+	for _, c := range certs {
+		kept = append(kept, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Raw})...)
+	}
+	told := ldapauth.Describe(certs)
+	sums := make([]string, 0, len(told))
+	for _, c := range told {
+		sums = append(sums, c.SHA256)
+	}
+	if err := s.Auth.SetDirectoryCA(r.Context(), kept, p.Account); err != nil {
+		storeDown(w)
+		return
+	}
+	s.Audit.Record(r.Context(), s.event(r, p, action, audit.OK, clip("sha256 "+strings.Join(sums, " "), 500)))
+	reply(w, http.StatusOK, map[string]any{"certificates": told})
 }
 
 // directoryDown answers a request that needed the directory and could not have it.
