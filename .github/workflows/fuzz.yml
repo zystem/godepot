@@ -13,9 +13,21 @@ on:
 permissions:
   contents: read
 jobs:
-  fuzz:
+  # a pull request: the shared workflow of zystem/ci runs tools/fuzz.py for a few minutes (400 s in all, about 20 s for each target) and reads its JUnit XML
+  pr:
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+    uses: zystem/ci/.github/workflows/fuzz-pr-go.yml@cb5dca8982178801a4f1a679f706a5150badbf60 # v0.1.1
+    with:
+      seconds: 400
+  # the weekly run and a manual one: the same entry point, a long time (to move to Buildbot, where the corpus is kept; this schedule is removed after the first passing run there)
+  long:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 345
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,8 +35,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      # the saved inputs of testdata/fuzz and the seeds are replayed by `go test` in the ci workflow; here the targets are fuzzed
-      - name: "fuzz: 400 s in all on a pull request, 10200 s on the weekly run, the input of a manual run otherwise"
+      - name: "fuzz: 10200 s on the weekly run, the input of a manual run otherwise"
         env:
           EVENT: ${{ github.event_name }}
           TIME_INPUT: ${{ inputs.time }}
