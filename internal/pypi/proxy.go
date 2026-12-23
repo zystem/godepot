@@ -188,46 +188,64 @@ func (p *PyPI) source(ctx context.Context, h *raw.Raw, q format.Request, path st
 	case kCached:
 		return &raw.Source{Path: "simple/" + t.project + "/", Header: http.Header{"Accept": {mimeJSON}}}, nil
 	case kFile:
-	default:
-		return nil, raw.ErrNoSource
+		return p.fileSource(ctx, q, t)
 	}
-	// A file: the address is in the index. The index is read from the cache (and fetched when it is not there).
+	return nil, raw.ErrNoSource
+}
+
+// fileSource finds a file's address in the index of its project. The index is read from the cache (and fetched when it is not there).
+func (p *PyPI) fileSource(ctx context.Context, q format.Request, t target) (*raw.Source, error) {
 	r, _ := http.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
 	idx, c, err := p.cached(ctx, r, q, t.project)
 	if err != nil {
 		return nil, err
 	}
+	return pickSource(idx, c, t.filename)
+}
+
+// pickSource finds a file by its name in the index that cached got. With no index, the answer that cached got instead says whether the project is not there (no source) or could not be asked (an error).
+func pickSource(idx *upIndex, c *capture, filename string) (*raw.Source, error) {
 	if idx == nil {
 		if c != nil && (c.code == http.StatusNotFound || c.code == 0) {
 			return nil, raw.ErrNoSource
 		}
 		return nil, errors.New("the index of the project is not available")
 	}
-	want, meta := strings.CutSuffix(t.filename, ".metadata")
+	want, meta := strings.CutSuffix(filename, ".metadata")
 	for _, f := range idx.Files {
-		if f.Filename != want {
-			continue
+		if f.Filename == want {
+			return listedSource(f, meta), nil
 		}
-		s := &raw.Source{SHA256: strings.ToLower(f.Hashes["sha256"])}
-		u := f.URL
-		if meta {
-			u += ".metadata"
-			s.SHA256 = ""
-			for _, m := range []json.RawMessage{f.CoreMetadata, f.DistInfoMetadata} {
-				var hh map[string]string
-				if json.Unmarshal(m, &hh) == nil && len(hh["sha256"]) == 64 {
-					s.SHA256 = strings.ToLower(hh["sha256"])
-				}
-			}
-		}
-		if strings.HasPrefix(u, "/") {
-			s.Path = strings.TrimPrefix(u, "/") // a path on the upstream itself
-		} else {
-			s.URL = u
-		}
-		return s, nil
 	}
 	return nil, raw.ErrNoSource
+}
+
+// listedSource is where a file of an index is, or the .metadata of that file, with the hash that the index names.
+func listedSource(f upFile, meta bool) *raw.Source {
+	s := &raw.Source{SHA256: strings.ToLower(f.Hashes["sha256"])}
+	u := f.URL
+	if meta {
+		u += ".metadata"
+		s.SHA256 = metadataSum(f)
+	}
+	if strings.HasPrefix(u, "/") {
+		s.Path = strings.TrimPrefix(u, "/") // a path on the upstream itself
+	} else {
+		s.URL = u
+	}
+	return s
+}
+
+// metadataSum is the hash that an index names for the .metadata of a file: the last of core-metadata and dist-info-metadata that names a good one, else none.
+func metadataSum(f upFile) string {
+	sum := ""
+	for _, m := range []json.RawMessage{f.CoreMetadata, f.DistInfoMetadata} {
+		var hh map[string]string
+		if json.Unmarshal(m, &hh) == nil && len(hh["sha256"]) == 64 {
+			sum = strings.ToLower(hh["sha256"])
+		}
+	}
+	return sum
 }
 
 func (p *PyPI) now() time.Time {

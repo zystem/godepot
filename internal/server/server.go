@@ -159,55 +159,77 @@ func (s *Server) principal(w http.ResponseWriter, r *http.Request, refuse refuse
 		return &auth.Principal{}
 	}
 	var (
-		p   *auth.Principal
-		err error
+		p       *auth.Principal
+		err     error
+		stopped bool
 	)
 	if user, pass, isBasic := basicLogin(r); isBasic && user != "" && !strings.HasPrefix(pass, "gd_") {
 		// The password of an account, sent as the password of basic authentication (what `mvn`, `pip` and `docker login` send).
 		p, err = s.password(r, user, pass)
-		var locked *auth.LockedError
-		switch {
-		case errors.As(err, &locked):
-			w.Header().Set("Retry-After", strconv.Itoa(int(max(1, time.Until(locked.Until).Seconds()))))
-			s.count("locked")
-			s.Audit.Record(r.Context(), audit.Event{Actor: user, Remote: remote(r), Action: "login", Result: audit.Refused, Detail: "locked"})
-			refuse(w, http.StatusTooManyRequests, "too many failed logins: try again later")
+		if s.loginStopped(w, r, refuse, user, err) {
 			return nil
-		case errors.Is(err, errThrottled) || errors.Is(err, auth.ErrBusy):
-			w.Header().Set("Retry-After", "5")
-			refuse(w, http.StatusTooManyRequests, "too many logins: try again later")
-			return nil
-		case errors.Is(err, ldapauth.ErrUnavailable):
-			directoryDown(w, refuse)
-			return nil
-		case err == nil:
+		}
+		if err == nil {
 			return p
 		}
 	} else if ok {
-		p, err = s.Auth.Authenticate(r.Context(), tok)
-		if err == nil {
-			err = s.current(r.Context(), p)
-			if errors.Is(err, ldapauth.ErrUnavailable) {
-				s.directoryFailed(r, p.Account, err)
-				directoryDown(w, refuse)
-				return nil
-			}
+		if p, stopped, err = s.bearer(w, r, refuse, tok); stopped {
+			return nil
 		}
 	} else {
 		err = errors.New("the Authorization header is not understood")
 	}
 	if err != nil {
-		var inv = errors.Is(err, auth.ErrInvalid) || !ok
-		if !inv {
-			refuse(w, http.StatusServiceUnavailable, "the database is not available: try again")
-			return nil
-		}
-		s.count("unauthenticated")
-		s.Audit.Record(r.Context(), audit.Event{Remote: remote(r), Action: "auth", Result: audit.Refused, Detail: err.Error()})
-		unauthorized(w, refuse)
+		s.credentialsRefused(w, r, refuse, err, ok)
 		return nil
 	}
 	return p
+}
+
+// loginStopped answers a password that was not taken because of the state of the login (a lock, a throttle, a directory that is down) and says whether it did. Any other error is left to the caller.
+func (s *Server) loginStopped(w http.ResponseWriter, r *http.Request, refuse refuser, user string, err error) bool {
+	var locked *auth.LockedError
+	switch {
+	case errors.As(err, &locked):
+		w.Header().Set("Retry-After", strconv.Itoa(int(max(1, time.Until(locked.Until).Seconds()))))
+		s.count("locked")
+		s.Audit.Record(r.Context(), audit.Event{Actor: user, Remote: remote(r), Action: "login", Result: audit.Refused, Detail: "locked"})
+		refuse(w, http.StatusTooManyRequests, "too many failed logins: try again later")
+	case errors.Is(err, errThrottled) || errors.Is(err, auth.ErrBusy):
+		w.Header().Set("Retry-After", "5")
+		refuse(w, http.StatusTooManyRequests, "too many logins: try again later")
+	case errors.Is(err, ldapauth.ErrUnavailable):
+		directoryDown(w, refuse)
+	default:
+		return false
+	}
+	return true
+}
+
+// bearer finds the principal of a token, and sees that what is kept of a person of the directory is new enough. When the directory is needed and is down it answers 503 and says so (stopped).
+func (s *Server) bearer(w http.ResponseWriter, r *http.Request, refuse refuser, tok string) (p *auth.Principal, stopped bool, err error) {
+	p, err = s.Auth.Authenticate(r.Context(), tok)
+	if err != nil {
+		return p, false, err
+	}
+	err = s.current(r.Context(), p)
+	if errors.Is(err, ldapauth.ErrUnavailable) {
+		s.directoryFailed(r, p.Account, err)
+		directoryDown(w, refuse)
+		return p, true, err
+	}
+	return p, false, err
+}
+
+// credentialsRefused answers what could not be taken as credentials: 503 when the database failed, else 401 with the audit line. ok is whether the header was understood.
+func (s *Server) credentialsRefused(w http.ResponseWriter, r *http.Request, refuse refuser, err error, ok bool) {
+	if !errors.Is(err, auth.ErrInvalid) && ok {
+		refuse(w, http.StatusServiceUnavailable, "the database is not available: try again")
+		return
+	}
+	s.count("unauthenticated")
+	s.Audit.Record(r.Context(), audit.Event{Remote: remote(r), Action: "auth", Result: audit.Refused, Detail: err.Error()})
+	unauthorized(w, refuse)
 }
 
 func (s *Server) directoryFailed(r *http.Request, user string, err error) {

@@ -106,19 +106,63 @@ func (p *PyPI) Serve(w http.ResponseWriter, r *http.Request, q format.Request) {
 	}
 }
 
+// hostedCall is what a hosted repository does for a method on an address of one kind.
+type hostedCall int
+
+const (
+	callRefuse hostedCall = iota
+	callRoot
+	callIndex
+	callServe
+	callRemove
+	callUpload
+	callYank
+)
+
+// hostedRoute says what a hosted repository does for a method on an address of this kind.
+func hostedRoute(kind, method string) hostedCall {
+	read := method == http.MethodGet || method == http.MethodHead
+	switch kind {
+	case kRoot:
+		if read {
+			return callRoot
+		}
+	case kIndex:
+		if read {
+			return callIndex
+		}
+	case kFile:
+		if read {
+			return callServe
+		}
+		if method == http.MethodDelete {
+			return callRemove
+		}
+	case kLegacy:
+		if method == http.MethodPost {
+			return callUpload
+		}
+	case kYank:
+		if method == http.MethodPost || method == http.MethodDelete {
+			return callYank
+		}
+	}
+	return callRefuse
+}
+
 func (p *PyPI) hosted(w http.ResponseWriter, r *http.Request, q format.Request, t target) {
-	switch {
-	case t.kind == kRoot && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+	switch hostedRoute(t.kind, r.Method) {
+	case callRoot:
 		p.root(w, r, q)
-	case t.kind == kIndex && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+	case callIndex:
 		p.hostedIndex(w, r, q, t)
-	case t.kind == kFile && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+	case callServe:
 		p.Raw.Serve(w, r, q)
-	case t.kind == kFile && r.Method == http.MethodDelete:
+	case callRemove:
 		p.remove(w, r, q, t)
-	case t.kind == kLegacy && r.Method == http.MethodPost:
+	case callUpload:
 		p.upload(w, r, q)
-	case t.kind == kYank && (r.Method == http.MethodPost || r.Method == http.MethodDelete):
+	case callYank:
 		p.yank(w, r, q, t)
 	default:
 		w.Header().Set("Allow", "GET, HEAD, POST, DELETE")
