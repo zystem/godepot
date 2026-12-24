@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """The one entry point of the fuzzing of godepot: every `func FuzzXxx(f *testing.F)` of the repository, one after the other.
 
-  python3 -I tools/fuzz.py --seconds N --corpus DIR --crashes DIR --junit FILE
+  python3 -I tools/fuzz.py --seconds N --corpus DIR --crashes DIR [--cache DIR] --junit FILE
 
 N seconds are divided equally among the targets (the targets are found by tools/fuzz/run.py, which stays behind this script).
   --corpus DIR   a folder that outlives the run; DIR/<target>/ is the corpus that Go's fuzzer keeps for the target (its fuzz cache is pointed there with -test.fuzzcachedir).
                  The seed corpus of the repository (f.Add and testdata/fuzz/<Name>) is read by Go itself, so nothing is copied in. Go has no merge of a corpus (libFuzzer's -merge=1): it keeps only inputs
                  that reach new code, so the corpus grows with the code that is found, not with the time.
+  --cache DIR    a folder that the runner gives, which outlives the run but may be wiped at any time: Go's build cache (GOCACHE=DIR/go-build), its module cache (GOMODCACHE=DIR/go-mod, with -modcacherw so it can be wiped) and a toolchain that go.mod asks for go there and
+                 nowhere else. The corpus is never kept in it (that is --corpus). A relative path is made absolute first (Go refuses a relative GOMODCACHE). A wiped cache only makes the next run slower.
+                 Left out, Go uses its own default folders.
   --crashes DIR  each failing input goes to DIR/<target>/ with the output of the run. The saved crashes and the seeds of the repository are replayed first; one that fails is a failure too.
   --junit FILE   one test case for each target with the properties seconds_requested, seconds_measured, execs, corpus_files.
 The exit code is 0 only when no target failed and each one measured at least 90 % of its seconds. `go mod download` runs before the fuzzing; the fuzzing itself needs no network, no secret, no token.
@@ -14,6 +17,7 @@ The exit code is 0 only when no target failed and each one measured at least 90 
 """
 import argparse
 import importlib.util
+import os
 import re
 import shutil
 import subprocess
@@ -59,8 +63,20 @@ def plan(seconds: int, count: int) -> int:
     return each
 
 
+CACHE: Path | None = None  # set by main from --cache
+
+
+def go_env(cache: Path | None) -> dict | None:
+    """The environment of `go`: with a cache folder, GOCACHE and GOMODCACHE are under it (as absolute paths); None keeps the environment as it is."""
+    if cache is None:
+        return None
+    cache = cache.resolve()
+    flags = (os.environ.get("GOFLAGS", "") + " -modcacherw").strip()  # the module cache stays writable, so that a runner can wipe it
+    return {**os.environ, "GOCACHE": str(cache / "go-build"), "GOMODCACHE": str(cache / "go-mod"), "GOFLAGS": flags}
+
+
 def go(args: list[str], **kw) -> subprocess.CompletedProcess:
-    return subprocess.run(["go", *args], cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", **kw)
+    return subprocess.run(["go", *args], cwd=REPO, env=go_env(CACHE), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", **kw)
 
 
 def keep_crash(pkg: str, name: str, dest: Path, output: str) -> None:
@@ -121,14 +137,22 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--seconds", type=int, required=True, help="seconds for all the targets together")
     ap.add_argument("--corpus", type=Path, required=True)
     ap.add_argument("--crashes", type=Path, required=True)
+    ap.add_argument("--cache", type=Path, help="a folder for the build and module caches of Go (may be wiped at any time); never the corpus")
     ap.add_argument("--junit", type=Path, required=True)
     a = ap.parse_args(argv)
+    # `go test` runs the fuzzer in the folder of the package, so every folder is made absolute first.
+    a.corpus, a.crashes, a.junit = a.corpus.resolve(), a.crashes.resolve(), a.junit.resolve()
+    global CACHE
+    CACHE = a.cache.resolve() if a.cache else None
     try:
         targets = load_targets()
         each = plan(a.seconds, len(targets))
     except ValueError as e:
         print(f"fuzz.py: {e}", file=sys.stderr)
         return 2
+    if CACHE:
+        for sub in ("go-build", "go-mod"):  # Go makes them when it needs them, and a module with no dependencies needs no module cache: they are always there
+            (CACHE / sub).mkdir(parents=True, exist_ok=True)
     a.corpus.mkdir(parents=True, exist_ok=True)
     a.crashes.mkdir(parents=True, exist_ok=True)
     got = go(["mod", "download"])
