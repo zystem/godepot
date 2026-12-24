@@ -7,7 +7,7 @@ N seconds are divided equally among the targets (the targets are found by tools/
   --corpus DIR   a folder that outlives the run; DIR/<target>/ is the corpus that Go's fuzzer keeps for the target (its fuzz cache is pointed there with -test.fuzzcachedir).
                  The seed corpus of the repository (f.Add and testdata/fuzz/<Name>) is read by Go itself, so nothing is copied in. Go has no merge of a corpus (libFuzzer's -merge=1): it keeps only inputs
                  that reach new code, so the corpus grows with the code that is found, not with the time.
-  --cache DIR    a folder that the runner gives, which outlives the run but may be wiped at any time: Go's build cache (GOCACHE=DIR/go-build) and its module cache (GOMODCACHE=DIR/go-mod) go there and
+  --cache DIR    a folder that the runner gives, which outlives the run but may be wiped at any time: Go's build cache (GOCACHE=DIR/go-build), its module cache (GOMODCACHE=DIR/go-mod, with -modcacherw so it can be wiped) and a toolchain that go.mod asks for go there and
                  nowhere else. The corpus is never kept in it (that is --corpus). A relative path is made absolute first (Go refuses a relative GOMODCACHE). A wiped cache only makes the next run slower.
                  Left out, Go uses its own default folders.
   --crashes DIR  each failing input goes to DIR/<target>/ with the output of the run. The saved crashes and the seeds of the repository are replayed first; one that fails is a failure too.
@@ -71,7 +71,8 @@ def go_env(cache: Path | None) -> dict | None:
     if cache is None:
         return None
     cache = cache.resolve()
-    return {**os.environ, "GOCACHE": str(cache / "go-build"), "GOMODCACHE": str(cache / "go-mod")}
+    flags = (os.environ.get("GOFLAGS", "") + " -modcacherw").strip()  # the module cache stays writable, so that a runner can wipe it
+    return {**os.environ, "GOCACHE": str(cache / "go-build"), "GOMODCACHE": str(cache / "go-mod"), "GOFLAGS": flags}
 
 
 def go(args: list[str], **kw) -> subprocess.CompletedProcess:

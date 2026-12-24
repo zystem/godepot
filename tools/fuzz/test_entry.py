@@ -11,6 +11,7 @@ import os
 import sys
 import tempfile
 import unittest
+import unittest.mock
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -186,6 +187,9 @@ class Runs(unittest.TestCase):
         env = fuzz.go_env(Path("rel/c"))
         self.assertTrue(Path(env["GOCACHE"]).is_absolute() and env["GOCACHE"].endswith("rel/c/go-build"))
         self.assertTrue(Path(env["GOMODCACHE"]).is_absolute() and env["GOMODCACHE"].endswith("rel/c/go-mod"))
+        self.assertIn("-modcacherw", env["GOFLAGS"].split())
+        with unittest.mock.patch.dict(os.environ, {"GOFLAGS": "-mod=readonly"}):
+            self.assertEqual(fuzz.go_env(Path("c"))["GOFLAGS"], "-mod=readonly -modcacherw")  # what was set stays
 
     def test_too_few_seconds(self):
         self.assertEqual(self.run_main([("good", "FuzzGood"), ("bad", "FuzzBad")], 1), 2)
