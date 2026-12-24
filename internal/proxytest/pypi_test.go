@@ -375,3 +375,17 @@ func TestPyPIGroup(t *testing.T) {
 	r3.expect(r3.upload("/repository/g/legacy/", "x", "1", "x-1.tar.gz", []byte("x")), 405)
 	_ = fmt.Sprint
 }
+
+// A file whose index is not the JSON of PEP 691 cannot be placed: it is an upstream that failed (502), not a file that is not there (404).
+func TestPyPIProxyFileWhenTheIndexIsNotJSON(t *testing.T) {
+	idx := newFake(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte("<html>not json</html>"))
+	})
+	set := `{"repositories": [{"name": "pub", "format": "pypi", "kind": "proxy", "upstream": {"url": "` + idx.URL + `", "allow_private": true}}], "grants": []}`
+	r := newRig(t, set)
+	a := r.do("GET", "/repository/pub/files/six/six-1.0.tar.gz", nil)
+	if a.err != nil || a.code != 502 {
+		t.Fatalf("%d %v %s", a.code, a.err, a.body)
+	}
+}
