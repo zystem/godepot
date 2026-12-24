@@ -164,62 +164,78 @@ func (h *OCI) proxyManifest(w http.ResponseWriter, r *http.Request, q format.Req
 		h.clientFailed(w, err)
 		return
 	}
-	repo := q.Repo.Name
 	// What is in the cache and is still trusted is served with no word to the upstream: a manifest by its digest for ever, a tag for the time of the settings (P3).
-	cached, fresh := "", false
+	cached, serve, err := h.manifestInCache(ctx, q, rt.image, digest, tag)
+	if err != nil {
+		h.unavailable(w, err)
+		return
+	}
+	if serve {
+		h.getManifest(w, r, q, rt)
+		return
+	}
+	if cached == "" && h.manifestMissed(w, ctx, cl, rt) {
+		return
+	}
+	ferr, gone := h.manifestPulled(ctx, q, cl, rt, tag, cached)
+	if gone {
+		return
+	}
+	h.manifestAnswer(w, r, q, rt, cached, ferr)
+}
+
+// manifestInCache looks for a manifest in the cache: by its digest (serve is true when it is there) or by its tag (cached is the digest the tag names; serve is true when that is within the time to live of tags).
+func (h *OCI) manifestInCache(ctx context.Context, q format.Request, image, digest, tag string) (cached string, serve bool, err error) {
+	repo := q.Repo.Name
 	if tag == "" {
-		rows, err := h.DB.Query(ctx, meta.S(`SELECT 1 FROM oci_manifests WHERE repo = ? AND image = ? AND digest = ?`, repo, rt.image, digest))
-		if err != nil {
-			h.unavailable(w, err)
-			return
-		}
-		if len(rows) > 0 {
-			h.getManifest(w, r, q, rt)
-			return
-		}
-	} else {
-		rows, err := h.DB.Query(ctx, meta.S(`SELECT digest, updated_at FROM oci_tags WHERE repo = ? AND image = ? AND tag = ?`, repo, rt.image, tag))
-		if err != nil {
-			h.unavailable(w, err)
-			return
-		}
-		if len(rows) > 0 {
-			cached = meta.Str(rows[0][0])
-			fresh = h.now()-meta.Int(rows[0][1]) < int64(q.Repo.Upstream.TagTTL()/time.Second)
-		}
-		if fresh {
-			h.getManifest(w, r, q, rt)
-			return
-		}
+		rows, err := h.DB.Query(ctx, meta.S(`SELECT 1 FROM oci_manifests WHERE repo = ? AND image = ? AND digest = ?`, repo, image, digest))
+		return "", len(rows) > 0, err
 	}
-	name := "manifest:" + rt.image + "@" + rt.ref
-	if cached == "" {
-		if m, err := cl.Missed(ctx, name); err != nil {
-			h.unavailable(w, err)
-			return
-		} else if m {
-			h.fail(w, http.StatusNotFound, "MANIFEST_UNKNOWN", "the upstream has no such manifest (it said so lately)", nil)
-			return
-		}
+	rows, err := h.DB.Query(ctx, meta.S(`SELECT digest, updated_at FROM oci_tags WHERE repo = ? AND image = ? AND tag = ?`, repo, image, tag))
+	if err != nil {
+		return "", false, err
 	}
-	leader, end, wait := h.Up.Flights.Join("m:" + repo + "/" + rt.image + "/" + rt.ref)
-	var ferr error
+	if len(rows) == 0 {
+		return "", false, nil
+	}
+	fresh := h.now()-meta.Int(rows[0][1]) < int64(q.Repo.Upstream.TagTTL()/time.Second)
+	return meta.Str(rows[0][0]), fresh, nil
+}
+
+// manifestMissed answers a request for a manifest that the upstream said lately it has not (or a database that is down), and says whether it did.
+func (h *OCI) manifestMissed(w http.ResponseWriter, ctx context.Context, cl *upstream.Client, rt route) bool {
+	m, err := cl.Missed(ctx, "manifest:"+rt.image+"@"+rt.ref)
+	if err != nil {
+		h.unavailable(w, err)
+		return true
+	}
+	if m {
+		h.fail(w, http.StatusNotFound, "MANIFEST_UNKNOWN", "the upstream has no such manifest (it said so lately)", nil)
+	}
+	return m
+}
+
+// manifestPulled brings the manifest into the cache, or waits for the request that does: one fetch at a time for a manifest. gone is true when the caller went away while it waited.
+func (h *OCI) manifestPulled(ctx context.Context, q format.Request, cl *upstream.Client, rt route, tag, cached string) (ferr error, gone bool) {
+	leader, end, wait := h.Up.Flights.Join("m:" + q.Repo.Name + "/" + rt.image + "/" + rt.ref)
 	if leader {
 		ferr = h.pullManifest(ctx, q, cl, rt.image, rt.ref, tag, cached)
 		end(ferr)
-	} else {
-		ferr = wait(ctx)
-		if ctx.Err() != nil {
-			return
-		}
+		return ferr, false
 	}
+	ferr = wait(ctx)
+	return ferr, ctx.Err() != nil
+}
+
+// manifestAnswer answers a request for a manifest after its fetch: from the cache when the fetch went well, or when the upstream cannot answer and the cache has the tag.
+func (h *OCI) manifestAnswer(w http.ResponseWriter, r *http.Request, q format.Request, rt route, cached string, ferr error) {
 	switch {
 	case ferr == nil:
 		h.getManifest(w, r, q, rt)
 	case errors.Is(ferr, errMissing):
 		h.fail(w, http.StatusNotFound, "MANIFEST_UNKNOWN", "the upstream has no such manifest", nil)
 	case cached != "" && !errors.Is(ferr, errChanged):
-		h.stale(w, repo) // P3: the upstream cannot answer, and the tag is served as it was
+		h.stale(w, q.Repo.Name) // P3: the upstream cannot answer, and the tag is served as it was
 		h.getManifest(w, r, q, rt)
 	default:
 		h.upstreamFailed(w, ferr)
@@ -234,23 +250,8 @@ func (h *OCI) pullManifest(ctx context.Context, q format.Request, cl *upstream.C
 	repo := q.Repo.Name
 	hd := http.Header{"Accept": {acceptManifests}}
 	if cached != "" {
-		// A tag that the cache has: HEAD says what it names now (a HEAD costs the upstream's rate limit less than a GET, T15).
-		resp, err := cl.Do(ctx, http.MethodHead, "/v2/"+image+"/manifests/"+ref, hd)
-		if err != nil {
+		if done, err := h.tagStillNames(ctx, cl, repo, image, ref, tag, cached, hd); done || err != nil {
 			return err
-		}
-		upstream.Discard(resp)
-		switch resp.StatusCode {
-		case http.StatusOK:
-			if d, ok := ValidDigest(resp.Header.Get("Docker-Content-Digest")); ok && d == cached {
-				h.touchTag(ctx, repo, image, tag)
-				return nil
-			}
-		case http.StatusNotFound, http.StatusUnauthorized, http.StatusForbidden:
-			h.touchTag(ctx, repo, image, tag) // the upstream dropped the tag: the cache keeps what it has
-			return nil
-		default:
-			return fmt.Errorf("the upstream answered %d", resp.StatusCode)
 		}
 	}
 	resp, err := cl.Do(ctx, http.MethodGet, "/v2/"+image+"/manifests/"+ref, hd)
@@ -258,22 +259,67 @@ func (h *OCI) pullManifest(ctx context.Context, q format.Request, cl *upstream.C
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }() // read side: a failed close loses nothing
+	body, err := h.fetchedBody(ctx, cl, resp, image, ref)
+	if err != nil {
+		return err
+	}
+	digest, err := h.manifestDigest(ctx, repo, image, ref, tag, body)
+	if err != nil {
+		return err
+	}
+	mt, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if err != nil {
+		return errors.New("the upstream sent a manifest with no media type")
+	}
+	return h.storeFetched(ctx, q, image, digest, mt, body, tag)
+}
+
+// tagStillNames asks the upstream with HEAD whether a tag that the cache has still names what the cache has (a HEAD costs the upstream's rate limit less than a GET, T15). done is true when the cache is
+// kept as it is (the tag is the same, or the upstream dropped it); when it is false and there is no error the manifest is to be fetched.
+func (h *OCI) tagStillNames(ctx context.Context, cl *upstream.Client, repo, image, ref, tag, cached string, hd http.Header) (done bool, err error) {
+	resp, err := cl.Do(ctx, http.MethodHead, "/v2/"+image+"/manifests/"+ref, hd)
+	if err != nil {
+		return false, err
+	}
+	upstream.Discard(resp)
+	switch resp.StatusCode {
+	case http.StatusOK:
+		if d, ok := ValidDigest(resp.Header.Get("Docker-Content-Digest")); ok && d == cached {
+			h.touchTag(ctx, repo, image, tag)
+			return true, nil
+		}
+	case http.StatusNotFound, http.StatusUnauthorized, http.StatusForbidden:
+		h.touchTag(ctx, repo, image, tag) // the upstream dropped the tag: the cache keeps what it has
+		return true, nil
+	default:
+		return false, fmt.Errorf("the upstream answered %d", resp.StatusCode)
+	}
+	return false, nil
+}
+
+// fetchedBody reads the manifest of an answer of the upstream: the status is checked, and the size is held to the limit.
+func (h *OCI) fetchedBody(ctx context.Context, cl *upstream.Client, resp *http.Response, image, ref string) ([]byte, error) {
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusNotFound, http.StatusUnauthorized, http.StatusForbidden:
 		cl.Miss(ctx, "manifest:"+image+"@"+ref)
-		return errMissing
+		return nil, errMissing
 	default:
-		return fmt.Errorf("the upstream answered %d", resp.StatusCode)
+		return nil, fmt.Errorf("the upstream answered %d", resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, h.maxManifest()+1))
 	if err != nil {
 		cl.Failed(ctx, err)
-		return &upstream.FailError{Err: err}
+		return nil, &upstream.FailError{Err: err}
 	}
 	if int64(len(body)) > h.maxManifest() {
-		return fmt.Errorf("the manifest is over %d bytes", h.maxManifest())
+		return nil, fmt.Errorf("the manifest is over %d bytes", h.maxManifest())
 	}
+	return body, nil
+}
+
+// manifestDigest is the digest of the bytes the upstream gave. A manifest asked for by its digest must have it (P5): when it does not, the upstream is noted as changed and the audit log says so.
+func (h *OCI) manifestDigest(ctx context.Context, repo, image, ref, tag string, body []byte) (string, error) {
 	sum := sha256.Sum256(body)
 	digest := hex.EncodeToString(sum[:])
 	if tag == "" && ref != "sha256:"+digest {
@@ -281,13 +327,9 @@ func (h *OCI) pullManifest(ctx context.Context, q format.Request, cl *upstream.C
 			h.Up.Changed(repo)
 		}
 		h.Audit.Record(ctx, audit.Event{Actor: "proxy", Action: "upstream_changed", Repo: repo, Path: image + "/manifests/" + ref, Result: audit.Refused, Detail: "the upstream gave bytes of sha256:" + digest + " for this digest"})
-		return errChanged
+		return "", errChanged
 	}
-	mt, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-	if err != nil {
-		return errors.New("the upstream sent a manifest with no media type")
-	}
-	return h.storeFetched(ctx, q, image, digest, mt, body, tag)
+	return digest, nil
 }
 
 func (h *OCI) touchTag(ctx context.Context, repo, image, tag string) {
@@ -317,31 +359,7 @@ func (h *OCI) storeFetched(ctx context.Context, q format.Request, image, digest,
 	} else {
 		stored = string(body)
 	}
-	art := m.ArtifactType
-	if art == "" && m.Config != nil {
-		art = m.Config.MediaType
-	}
-	subject := ""
-	if m.Subject != nil {
-		subject, _ = ValidDigest(m.Subject.Digest)
-	}
-	ann := ""
-	if len(m.Annotations) > 0 {
-		b, _ := json.Marshal(m.Annotations)
-		ann = string(b)
-	}
-	stmts := []meta.Stmt{meta.S(`INSERT OR IGNORE INTO oci_manifests (repo, image, digest, media_type, size, body, subject, artifact_type, annotations, created_by, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, repo, image, digest, mt, int64(len(body)), stored, subject, art, ann, "proxy", h.now())}
-	for _, d := range blobs {
-		stmts = append(stmts, meta.S(`INSERT OR IGNORE INTO oci_links (repo, image, from_digest, to_digest, kind) VALUES (?, ?, ?, ?, 'blob')`, repo, image, digest, d))
-	}
-	for _, d := range children {
-		stmts = append(stmts, meta.S(`INSERT OR IGNORE INTO oci_links (repo, image, from_digest, to_digest, kind) VALUES (?, ?, ?, ?, 'child')`, repo, image, digest, d))
-	}
-	if tag != "" {
-		stmts = append(stmts, meta.S(`INSERT INTO oci_tags (repo, image, tag, digest, updated_at) VALUES (?, ?, ?, ?, ?)
-			ON CONFLICT (repo, image, tag) DO UPDATE SET digest = excluded.digest, updated_at = excluded.updated_at`, repo, image, tag, digest, h.now()))
-	}
+	stmts := h.fetchedStmts(repo, image, digest, mt, tag, &m, stored, len(body), blobs, children)
 	if up != nil {
 		stmts = append(stmts, h.Blobs.Hold(manifestOwner(repo, image, digest), digest)...)
 		stmts = append(stmts, h.Blobs.Done(up)...)
@@ -357,6 +375,40 @@ func (h *OCI) storeFetched(ctx context.Context, q format.Request, image, digest,
 	h.Audit.Emit(ev)
 	h.count(h.Writes, repo)
 	return nil
+}
+
+// fetchedStmts are the statements that keep a manifest that came from the upstream: its row (the body is in it when it is small: stored), the links to what it names, and its tag.
+func (h *OCI) fetchedStmts(repo, image, digest, mt, tag string, m *manifest, stored any, size int, blobs, children []string) []meta.Stmt {
+	art, subject, ann := manifestFacts(m)
+	stmts := []meta.Stmt{meta.S(`INSERT OR IGNORE INTO oci_manifests (repo, image, digest, media_type, size, body, subject, artifact_type, annotations, created_by, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, repo, image, digest, mt, int64(size), stored, subject, art, ann, "proxy", h.now())}
+	for _, d := range blobs {
+		stmts = append(stmts, meta.S(`INSERT OR IGNORE INTO oci_links (repo, image, from_digest, to_digest, kind) VALUES (?, ?, ?, ?, 'blob')`, repo, image, digest, d))
+	}
+	for _, d := range children {
+		stmts = append(stmts, meta.S(`INSERT OR IGNORE INTO oci_links (repo, image, from_digest, to_digest, kind) VALUES (?, ?, ?, ?, 'child')`, repo, image, digest, d))
+	}
+	if tag != "" {
+		stmts = append(stmts, meta.S(`INSERT INTO oci_tags (repo, image, tag, digest, updated_at) VALUES (?, ?, ?, ?, ?)
+			ON CONFLICT (repo, image, tag) DO UPDATE SET digest = excluded.digest, updated_at = excluded.updated_at`, repo, image, tag, digest, h.now()))
+	}
+	return stmts
+}
+
+// manifestFacts are what is kept apart from a manifest's body: its artifact type (that of the manifest, else the media type of its config), the digest of its subject, and its annotations as JSON.
+func manifestFacts(m *manifest) (art, subject, ann string) {
+	art = m.ArtifactType
+	if art == "" && m.Config != nil {
+		art = m.Config.MediaType
+	}
+	if m.Subject != nil {
+		subject, _ = ValidDigest(m.Subject.Digest)
+	}
+	if len(m.Annotations) > 0 {
+		b, _ := json.Marshal(m.Annotations)
+		ann = string(b)
+	}
+	return art, subject, ann
 }
 
 func (h *OCI) proxyBlob(w http.ResponseWriter, r *http.Request, q format.Request, rt route) {
