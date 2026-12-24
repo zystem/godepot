@@ -150,7 +150,8 @@ def main(argv: list[str]) -> int:
         print(f"fuzz.py: {e}", file=sys.stderr)
         return 2
     if CACHE:
-        CACHE.mkdir(parents=True, exist_ok=True)
+        for sub in ("go-build", "go-mod"):  # Go makes them when it needs them, and a module with no dependencies needs no module cache: they are always there
+            (CACHE / sub).mkdir(parents=True, exist_ok=True)
     a.corpus.mkdir(parents=True, exist_ok=True)
     a.crashes.mkdir(parents=True, exist_ok=True)
     got = go(["mod", "download"])
