@@ -7,6 +7,7 @@ The runs use a small Go module that is made in a temporary folder: one target th
 """
 import argparse
 import importlib.util
+import os
 import sys
 import tempfile
 import unittest
@@ -116,9 +117,10 @@ class Runs(unittest.TestCase):
         fuzz.REPO = mod
         self.addCleanup(lambda: (setattr(fuzz, "REPO", self.saved[0]), setattr(fuzz, "load_targets", self.saved[1])))
 
-    def run_main(self, targets, seconds):
+    def run_main(self, targets, seconds, *extra):
         fuzz.load_targets = lambda: targets
-        argv = ["--seconds", str(seconds), "--corpus", str(self.dir / "corpus"), "--crashes", str(self.dir / "crashes"), "--junit", str(self.dir / "j.xml")]
+        self.addCleanup(lambda: setattr(fuzz, "CACHE", None))
+        argv = ["--seconds", str(seconds), "--corpus", str(self.dir / "corpus"), "--crashes", str(self.dir / "crashes"), "--junit", str(self.dir / "j.xml"), *extra]
         return fuzz.main(argv)
 
     def cases(self):
@@ -154,6 +156,36 @@ class Runs(unittest.TestCase):
         self.assertIn("saved input", case.find("failure").get("message"))
         self.assertEqual({p.get("name"): p.get("value") for p in case.iter("property")}["seconds_measured"], "0")
         self.assertTrue((self.dir / "crashes" / "bad.FuzzBad" / "output.txt").is_file())
+
+    def test_the_cache_holds_the_caches_of_go_and_not_the_corpus(self):
+        cache = self.dir / "cache"
+        self.assertEqual(self.run_main([("good", "FuzzGood")], 4, "--cache", str(cache)), 0)
+        self.assertTrue(any(p.is_file() for p in (cache / "go-build").rglob("*")))  # the build cache of Go is there
+        self.assertTrue((cache / "go-mod").is_dir())
+        names = {p.name for p in cache.iterdir()}
+        self.assertEqual(names, {"go-build", "go-mod"})  # nothing else, and no corpus
+        self.assertTrue(any(p.is_file() for p in (self.dir / "corpus" / "good.FuzzGood").rglob("*")))  # the corpus is in --corpus
+        props = {p.get("name"): int(p.get("value")) for p in self.cases()["good.FuzzGood"].iter("property")}
+        self.assertGreater(props["corpus_files"], 0)
+
+    def test_a_relative_cache_and_corpus_are_made_absolute(self):
+        old = Path.cwd()
+        os.chdir(self.dir)
+        self.addCleanup(os.chdir, old)
+        fuzz.load_targets = lambda: [("good", "FuzzGood")]
+        self.addCleanup(lambda: setattr(fuzz, "CACHE", None))
+        code = fuzz.main(["--seconds", "4", "--corpus", "rel-corpus", "--crashes", "rel-crashes", "--cache", "rel-cache", "--junit", "rel.xml"])
+        self.assertEqual(code, 0)
+        self.assertTrue((self.dir / "rel-cache" / "go-build").is_dir())
+        self.assertTrue(any(p.is_file() for p in (self.dir / "rel-corpus" / "good.FuzzGood").rglob("*")))  # not under the package folder
+        self.assertFalse((self.mod / "good" / "rel-corpus").exists())
+        self.assertEqual(len(list(ET.parse(self.dir / "rel.xml").getroot().iter("testcase"))), 1)
+
+    def test_the_environment_of_go(self):
+        self.assertIsNone(fuzz.go_env(None))
+        env = fuzz.go_env(Path("rel/c"))
+        self.assertTrue(Path(env["GOCACHE"]).is_absolute() and env["GOCACHE"].endswith("rel/c/go-build"))
+        self.assertTrue(Path(env["GOMODCACHE"]).is_absolute() and env["GOMODCACHE"].endswith("rel/c/go-mod"))
 
     def test_too_few_seconds(self):
         self.assertEqual(self.run_main([("good", "FuzzGood"), ("bad", "FuzzBad")], 1), 2)
