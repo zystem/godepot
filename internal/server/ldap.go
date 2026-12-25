@@ -114,11 +114,8 @@ func (s *Server) check(ctx context.Context, user, pass string) (*auth.Principal,
 		// The local account wins, and is logged in to only by its own name.
 		return s.Auth.Login(ctx, user, pass)
 	}
-	if !st.LockedUntil.IsZero() {
-		return nil, &auth.LockedError{Until: st.LockedUntil}
-	}
-	if st.Disabled {
-		return nil, fmt.Errorf("%w: the account %s is disabled", auth.ErrInvalid, name)
+	if err := directoryRefusal(name, st); err != nil {
+		return nil, err
 	}
 	if s.dir.checked.OK(name, pass, l.URL, s.Auth.Clock()) {
 		p, err := s.Auth.Directory(ctx, name)
@@ -127,6 +124,22 @@ func (s *Server) check(ctx context.Context, user, pass string) (*auth.Principal,
 		}
 		return p, s.current(ctx, p)
 	}
+	return s.askDirectory(ctx, l, name, pass, st)
+}
+
+// directoryRefusal is why an account of the directory is not let in whatever its password: a lock, or the account being disabled here.
+func directoryRefusal(name string, st *auth.DirectoryState) error {
+	if !st.LockedUntil.IsZero() {
+		return &auth.LockedError{Until: st.LockedUntil}
+	}
+	if st.Disabled {
+		return fmt.Errorf("%w: the account %s is disabled", auth.ErrInvalid, name)
+	}
+	return nil
+}
+
+// askDirectory checks a password with the directory (one at a time through a slot), and writes down what came of it: a failure for a name that the directory has, or the login of the person.
+func (s *Server) askDirectory(ctx context.Context, l *settings.LDAP, name, pass string, st *auth.DirectoryState) (*auth.Principal, error) {
 	release, err := s.dir.slot()
 	if err != nil {
 		return nil, err

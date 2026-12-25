@@ -87,51 +87,91 @@ func (p *NPM) unavailable(w http.ResponseWriter) {
 	fail(w, http.StatusServiceUnavailable, "the database or the store is not available: try again")
 }
 
-// Serve answers one request.
-func (p *NPM) Serve(w http.ResponseWriter, r *http.Request, q format.Request) {
-	t, found := parse(q.Path)
+// serveCall is what Serve does for a request.
+type serveCall int
+
+const (
+	serveNotFound      serveCall = iota // an address that is not one of this repository
+	servePing                           // GET /-/ping
+	serveWhoami                         // who the token is
+	serveLogin                          // the login of a user
+	serveOther                          // audit and search: not built
+	serveHosted                         // a hosted repository
+	serveProxyReadOnly                  // a write to a proxy: 405
+	serveProxyDoc                       // a packument or the tags of a proxy
+	serveProxyTarball                   // a tarball of a proxy
+	serveProxyNotFound                  // another address of a proxy
+	serveGroup                          // a group
+	serveNothing                        // a repository of a kind that is none of these: nothing is answered
+)
+
+// serveRoute says what Serve does for an address of this kind (found: the address was understood) in a repository of this kind, for this method.
+func serveRoute(t target, found bool, repoKind, method string) serveCall {
 	if !found || t.kind == kManifest || t.kind == kCached {
-		fail(w, http.StatusNotFound, "not an address of this repository: <package>, <package>/-/<file>.tgz, -/package/<package>/dist-tags")
-		return
+		return serveNotFound
 	}
 	switch t.kind {
 	case kPing:
-		ok(w, http.StatusOK, map[string]string{})
-		return
+		return servePing
 	case kWhoami:
+		return serveWhoami
+	case kUser:
+		return serveLogin
+	case kOther:
+		return serveOther
+	}
+	switch repoKind {
+	case "hosted":
+		return serveHosted
+	case "proxy":
+		if method != http.MethodGet && method != http.MethodHead {
+			return serveProxyReadOnly
+		}
+		switch t.kind {
+		case kPackument, kTags:
+			return serveProxyDoc
+		case kTarball:
+			return serveProxyTarball
+		}
+		return serveProxyNotFound
+	case "group":
+		return serveGroup
+	}
+	return serveNothing
+}
+
+// Serve answers one request.
+func (p *NPM) Serve(w http.ResponseWriter, r *http.Request, q format.Request) {
+	t, found := parse(q.Path)
+	switch serveRoute(t, found, q.Repo.Kind, r.Method) {
+	case serveNotFound:
+		fail(w, http.StatusNotFound, "not an address of this repository: <package>, <package>/-/<file>.tgz, -/package/<package>/dist-tags")
+	case servePing:
+		ok(w, http.StatusOK, map[string]string{})
+	case serveWhoami:
 		if q.Principal.Anonymous() {
 			q.Authorize(w, auth.Write, "-/whoami") // 401
 			return
 		}
 		ok(w, http.StatusOK, map[string]string{"username": q.Principal.Account})
-		return
-	case kUser:
+	case serveLogin:
 		p.login(w, r, q)
-		return
-	case kOther:
+	case serveOther:
 		fail(w, http.StatusNotFound, "this registry does not have that: audit and search are not built")
-		return
-	}
-	switch q.Repo.Kind {
-	case "hosted":
+	case serveHosted:
 		p.hosted(w, r, q, t)
-	case "proxy":
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			w.Header().Set("Allow", "GET, HEAD")
-			fail(w, http.StatusMethodNotAllowed, "a proxy repository is read-only: publish to a hosted repository, or to a group that has write_to")
-			return
+	case serveProxyReadOnly:
+		w.Header().Set("Allow", "GET, HEAD")
+		fail(w, http.StatusMethodNotAllowed, "a proxy repository is read-only: publish to a hosted repository, or to a group that has write_to")
+	case serveProxyDoc:
+		p.proxyDoc(w, r, q, t)
+	case serveProxyTarball:
+		if p.tarballAllowed(w, r, q, t) {
+			p.Raw.Serve(w, r, q)
 		}
-		switch t.kind {
-		case kPackument, kTags:
-			p.proxyDoc(w, r, q, t)
-		case kTarball:
-			if p.tarballAllowed(w, r, q, t) {
-				p.Raw.Serve(w, r, q)
-			}
-		default:
-			fail(w, http.StatusNotFound, "not an address of a proxy repository")
-		}
-	case "group":
+	case serveProxyNotFound:
+		fail(w, http.StatusNotFound, "not an address of a proxy repository")
+	case serveGroup:
 		p.group(w, r, q, t)
 	}
 }
