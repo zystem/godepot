@@ -411,71 +411,101 @@ func (h *OCI) finish(w http.ResponseWriter, r *http.Request, q format.Request, i
 		h.fail(w, http.StatusBadRequest, "DIGEST_INVALID", "the digest is not sha256: and 64 hex digits", nil)
 		return
 	}
-	rows, err := h.DB.Query(ctx, meta.S(`SELECT digest, size FROM oci_parts WHERE upload_id = ? ORDER BY n`, s.id))
+	parts, err := h.uploadParts(ctx, s.id)
 	if err != nil {
 		h.unavailable(w, err)
 		return
 	}
-	var parts []part
-	for _, row := range rows {
-		parts = append(parts, part{meta.Str(row[0]), meta.Int(row[1])})
-	}
-	hasBody := r.ContentLength != 0
-
-	// Nothing came before: the body is the blob.
 	if len(parts) == 0 {
-		if !hasBody {
-			// An end with no body and no parts: either an empty blob, or an upload whose parts another end has just taken and committed. Only the row of the upload tells which.
-			if again, err := h.session(ctx, q, image, s.id); err != nil {
-				h.unavailable(w, err)
-				return
-			} else if again == nil {
-				h.fail(w, http.StatusNotFound, "BLOB_UPLOAD_UNKNOWN", "the upload is gone: it took too long, or another request ended it", nil)
-				return
-			}
-		}
-		up, err := h.Blobs.Ingest(ctx, r.Body, hex)
-		if !h.ingested(w, q, image, err) {
-			return
-		}
-		h.commitBlob(w, ctx, q, image, hex, up.Size, up, nil, s.id)
+		h.finishWhole(w, r, q, image, s, hex)
 		return
 	}
-
-	var last *blob.Upload
-	if hasBody {
-		if last, err = h.Blobs.Ingest(ctx, r.Body, ""); !h.ingested(w, q, image, err) {
-			return
-		}
-		if last.Size == 0 {
-			_ = h.Blobs.Abandon(ctx, last)
-			last = nil
-		}
-	}
-	abandon := func() {
-		if last != nil {
-			_ = h.Blobs.Abandon(ctx, last)
-		}
+	last, ok := h.lastPart(w, r, q, image)
+	if !ok {
+		return
 	}
 	var extra []*blob.Upload
 	if last != nil {
 		extra = []*blob.Upload{last}
 		parts = append(parts, part{last.Digest, last.Size})
 	}
-
-	// One piece in all: it has been checked when it was taken in, and needs no second write.
 	if len(parts) == 1 {
-		if parts[0].digest != hex {
-			abandon()
-			h.count(h.Refused, "digest")
-			h.fail(w, http.StatusBadRequest, "DIGEST_INVALID", "the bytes of the upload do not have the digest that was named", nil)
-			return
-		}
-		h.commitBlob(w, ctx, q, image, hex, parts[0].size, nil, nil, s.id)
+		h.finishOne(w, ctx, q, image, hex, parts[0], s.id)
 		return
 	}
+	h.finishMany(w, ctx, q, image, hex, parts, last, extra, s.id)
+}
 
-	// Several: they are read in order and written as one blob, and the digest of the whole is checked.
+// uploadParts are the parts of an upload that came before the end, in order.
+func (h *OCI) uploadParts(ctx context.Context, id string) ([]part, error) {
+	rows, err := h.DB.Query(ctx, meta.S(`SELECT digest, size FROM oci_parts WHERE upload_id = ? ORDER BY n`, id))
+	if err != nil {
+		return nil, err
+	}
+	var parts []part
+	for _, row := range rows {
+		parts = append(parts, part{meta.Str(row[0]), meta.Int(row[1])})
+	}
+	return parts, nil
+}
+
+// finishWhole ends an upload that had no parts: the body is the blob.
+func (h *OCI) finishWhole(w http.ResponseWriter, r *http.Request, q format.Request, image string, s *session, hex string) {
+	ctx := r.Context()
+	if r.ContentLength == 0 {
+		// An end with no body and no parts: either an empty blob, or an upload whose parts another end has just taken and committed. Only the row of the upload tells which.
+		if again, err := h.session(ctx, q, image, s.id); err != nil {
+			h.unavailable(w, err)
+			return
+		} else if again == nil {
+			h.fail(w, http.StatusNotFound, "BLOB_UPLOAD_UNKNOWN", "the upload is gone: it took too long, or another request ended it", nil)
+			return
+		}
+	}
+	up, err := h.Blobs.Ingest(ctx, r.Body, hex)
+	if !h.ingested(w, q, image, err) {
+		return
+	}
+	h.commitBlob(w, ctx, q, image, hex, up.Size, up, nil, s.id)
+}
+
+// lastPart takes in the body of the request, when it has one, as the last part; an empty one is given up (nil). ok is false when it answered.
+func (h *OCI) lastPart(w http.ResponseWriter, r *http.Request, q format.Request, image string) (last *blob.Upload, ok bool) {
+	if r.ContentLength == 0 {
+		return nil, true
+	}
+	ctx := r.Context()
+	last, err := h.Blobs.Ingest(ctx, r.Body, "")
+	if !h.ingested(w, q, image, err) {
+		return nil, false
+	}
+	if last.Size == 0 {
+		_ = h.Blobs.Abandon(ctx, last)
+		return nil, true
+	}
+	return last, true
+}
+
+// abandonPart gives up the last part (when there is one) of an end that did not go through.
+func (h *OCI) abandonPart(ctx context.Context, last *blob.Upload) {
+	if last != nil {
+		_ = h.Blobs.Abandon(ctx, last)
+	}
+}
+
+// finishOne ends an upload that is one piece in all: it has been checked when it was taken in, and needs no second write. There is no last part to give up here: with a body that is not empty the pieces are
+// two or more.
+func (h *OCI) finishOne(w http.ResponseWriter, ctx context.Context, q format.Request, image, hex string, only part, sessionID string) {
+	if only.digest != hex {
+		h.count(h.Refused, "digest")
+		h.fail(w, http.StatusBadRequest, "DIGEST_INVALID", "the bytes of the upload do not have the digest that was named", nil)
+		return
+	}
+	h.commitBlob(w, ctx, q, image, hex, only.size, nil, nil, sessionID)
+}
+
+// finishMany ends an upload of several pieces: they are read in order and written as one blob, and the digest of the whole is checked.
+func (h *OCI) finishMany(w http.ResponseWriter, ctx context.Context, q format.Request, image, hex string, parts []part, last *blob.Upload, extra []*blob.Upload, sessionID string) {
 	list := make([]string, len(parts))
 	for i, p := range parts {
 		list[i] = p.digest
@@ -484,8 +514,8 @@ func (h *OCI) finish(w http.ResponseWriter, r *http.Request, q format.Request, i
 	up, err := h.Blobs.Ingest(ctx, c, hex)
 	c.Close()
 	if !h.ingested(w, q, image, err) {
-		abandon()
+		h.abandonPart(ctx, last)
 		return
 	}
-	h.commitBlob(w, ctx, q, image, hex, up.Size, up, extra, s.id)
+	h.commitBlob(w, ctx, q, image, hex, up.Size, up, extra, sessionID)
 }
