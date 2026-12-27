@@ -611,27 +611,54 @@ func (a *app) validate(ctx context.Context) error {
 		return fmt.Errorf("the database does not answer: %w", err)
 	}
 	fprintln(a.out, "database: ok")
-	if a.cfg.UsersFile != "" {
-		u, _, err := a.readUsers()
-		if err != nil {
+	for _, step := range []func(context.Context) error{a.validateUsers, a.validateStoredSettings, a.validateSeal, a.validateTenantSecret} {
+		if err := step(ctx); err != nil {
 			return err
 		}
-		if taken, err := a.auth.TakenByOthers(ctx, kinds(u)); err == nil && len(taken) > 0 { // a database with no tables yet has no account
-			return fmt.Errorf("%s: %w: %v", a.cfg.UsersFile, auth.ErrTaken, taken)
-		}
-		fprintf(a.out, "users file: ok (%d accounts, %d groups)\n", len(u.Users), len(u.Groups))
 	}
-	if set, _, err := a.srv.Config.Load(ctx); err != nil {
+	if err := a.store.Check(ctx); err != nil {
+		return fmt.Errorf("the store cannot be used: %w", err)
+	}
+	fprintln(a.out, "store: ok")
+	return nil
+}
+
+// validateUsers reads the users file, when there is one, and sees that no account of it is one that another kind of account holds.
+func (a *app) validateUsers(ctx context.Context) error {
+	if a.cfg.UsersFile == "" {
+		return nil
+	}
+	u, _, err := a.readUsers()
+	if err != nil {
+		return err
+	}
+	if taken, err := a.auth.TakenByOthers(ctx, kinds(u)); err == nil && len(taken) > 0 { // a database with no tables yet has no account
+		return fmt.Errorf("%s: %w: %v", a.cfg.UsersFile, auth.ErrTaken, taken)
+	}
+	fprintf(a.out, "users file: ok (%d accounts, %d groups)\n", len(u.Users), len(u.Groups))
+	return nil
+}
+
+// validateStoredSettings checks the settings that the database holds.
+func (a *app) validateStoredSettings(ctx context.Context) error {
+	set, _, err := a.srv.Config.Load(ctx)
+	if err != nil {
 		// a database that was never migrated has no table of them yet
 		if rows, qerr := a.db.Query(ctx, meta.S(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'config'`)); qerr != nil || len(rows) > 0 {
 			return fmt.Errorf("the settings: %w", err)
 		}
 		fprintln(a.out, "settings of the database: none yet (migrate or serve makes the tables)")
-	} else if err := set.Check(); err != nil {
-		return fmt.Errorf("the settings: %w", err)
-	} else {
-		fprintf(a.out, "settings of the database: ok (%d repositories, %d rights)\n", len(set.Repositories), len(set.Grants))
+		return nil
 	}
+	if err := set.Check(); err != nil {
+		return fmt.Errorf("the settings: %w", err)
+	}
+	fprintf(a.out, "settings of the database: ok (%d repositories, %d rights)\n", len(set.Repositories), len(set.Grants))
+	return nil
+}
+
+// validateSeal looks at the key that seals the secrets: in the rows by hsmgate, or in a file.
+func (a *app) validateSeal(ctx context.Context) error {
 	if a.cfg.SealMode == seal.ModeRows {
 		h, err := a.hsmgate()
 		if err != nil {
@@ -642,26 +669,28 @@ func (a *app) validate(ctx context.Context) error {
 			return fmt.Errorf("the seal mode %s: %w", seal.ModeRows, err)
 		}
 		fprintln(a.out, "seal: "+state)
-	} else {
-		if a.cfg.SealKeyFile == "" {
-			return errNoSealKey
-		}
-		state, err := seal.Inspect(ctx, a.db, a.cfg.SealKeyFile)
-		if err != nil {
-			return fmt.Errorf("the seal key: %w", err)
-		}
-		fprintln(a.out, "seal key: "+state)
+		return nil
 	}
-	if a.cfg.SecretSealed != "" {
-		if err := a.openTenantSecret(ctx, false); err != nil {
-			return err
-		}
-		fprintln(a.out, "blobgate secret: sealed by hsmgate, and opened")
+	if a.cfg.SealKeyFile == "" {
+		return errNoSealKey
 	}
-	if err := a.store.Check(ctx); err != nil {
-		return fmt.Errorf("the store cannot be used: %w", err)
+	state, err := seal.Inspect(ctx, a.db, a.cfg.SealKeyFile)
+	if err != nil {
+		return fmt.Errorf("the seal key: %w", err)
 	}
-	fprintln(a.out, "store: ok")
+	fprintln(a.out, "seal key: "+state)
+	return nil
+}
+
+// validateTenantSecret opens the secret of the tenant, when hsmgate seals it.
+func (a *app) validateTenantSecret(ctx context.Context) error {
+	if a.cfg.SecretSealed == "" {
+		return nil
+	}
+	if err := a.openTenantSecret(ctx, false); err != nil {
+		return err
+	}
+	fprintln(a.out, "blobgate secret: sealed by hsmgate, and opened")
 	return nil
 }
 
@@ -896,52 +925,74 @@ func (a *app) policies(ctx context.Context) {
 }
 
 func (a *app) pass(ctx context.Context) {
-	held, err := a.lease.Acquire(ctx)
-	if err != nil {
-		a.m.leader.Set(0)
-		if ctx.Err() == nil {
-			a.log.Warn("the lease cannot be asked for", "error", err.Error())
-		}
+	if !a.holdLease(ctx) {
 		return
 	}
-	if !held {
-		a.m.leader.Set(0)
-		return
-	}
-	a.m.leader.Set(1)
-	if n, err := a.oci.Sweep(ctx, a.cfg.CollectBatch); err != nil {
-		a.m.passErrors.Add("", 1)
-		if ctx.Err() == nil {
-			a.log.Error("the sweep of OCI uploads failed", "error", err.Error())
-		}
-	} else if n > 0 {
-		a.m.collected.Add("oci_uploads", int64(n))
-		a.log.Info("collected", "oci_uploads", n)
-	}
+	a.sweepUploads(ctx)
 	a.policies(ctx)
 	for i := 0; i < 20 && ctx.Err() == nil; i++ { // a full batch means there is more: go on at once, but give the lease a turn
-		got, err := a.layer.Collect(ctx, a.cfg.CollectBatch)
-		a.m.passes.Add("", 1)
-		a.m.collected.Add("graves", int64(got.Graves))
-		a.m.collected.Add("uploads", int64(got.Uploads))
-		a.m.collected.Add("blobs", int64(got.Blobs))
-		if err != nil {
-			a.m.passErrors.Add("", 1)
-			if ctx.Err() == nil {
-				a.log.Error("a pass of the collector failed", "error", err.Error())
-			}
-			return
-		}
-		if got.Graves+got.Uploads+got.Blobs > 0 {
-			a.log.Info("collected", "graves", got.Graves, "uploads", got.Uploads, "blobs", got.Blobs)
-		}
-		if got.Graves < a.cfg.CollectBatch && got.Uploads < a.cfg.CollectBatch && got.Blobs < a.cfg.CollectBatch {
+		if !a.collectOnce(ctx) {
 			return
 		}
 		if ok, err := a.lease.Acquire(ctx); err != nil || !ok {
 			return
 		}
 	}
+}
+
+// holdLease asks for the lease of the background work and sets the gauge of the leader; false: this replica does not hold it.
+func (a *app) holdLease(ctx context.Context) bool {
+	held, err := a.lease.Acquire(ctx)
+	if err != nil {
+		a.m.leader.Set(0)
+		if ctx.Err() == nil {
+			a.log.Warn("the lease cannot be asked for", "error", err.Error())
+		}
+		return false
+	}
+	if !held {
+		a.m.leader.Set(0)
+		return false
+	}
+	a.m.leader.Set(1)
+	return true
+}
+
+// sweepUploads removes the OCI uploads that nobody finished.
+func (a *app) sweepUploads(ctx context.Context) {
+	n, err := a.oci.Sweep(ctx, a.cfg.CollectBatch)
+	if err != nil {
+		a.m.passErrors.Add("", 1)
+		if ctx.Err() == nil {
+			a.log.Error("the sweep of OCI uploads failed", "error", err.Error())
+		}
+		return
+	}
+	if n > 0 {
+		a.m.collected.Add("oci_uploads", int64(n))
+		a.log.Info("collected", "oci_uploads", n)
+	}
+}
+
+// collectOnce makes one pass of the collector; true: the batch was full, so there may be more to collect.
+func (a *app) collectOnce(ctx context.Context) bool {
+	got, err := a.layer.Collect(ctx, a.cfg.CollectBatch)
+	a.m.passes.Add("", 1)
+	a.m.collected.Add("graves", int64(got.Graves))
+	a.m.collected.Add("uploads", int64(got.Uploads))
+	a.m.collected.Add("blobs", int64(got.Blobs))
+	if err != nil {
+		a.m.passErrors.Add("", 1)
+		if ctx.Err() == nil {
+			a.log.Error("a pass of the collector failed", "error", err.Error())
+		}
+		return false
+	}
+	if got.Graves+got.Uploads+got.Blobs > 0 {
+		a.log.Info("collected", "graves", got.Graves, "uploads", got.Uploads, "blobs", got.Blobs)
+	}
+	batch := a.cfg.CollectBatch
+	return got.Graves >= batch || got.Uploads >= batch || got.Blobs >= batch
 }
 
 // fprintf, fprintln and fprint write to the standard output or error of a command, or to the writer a test gives it. A write that fails there (a closed pipe, a terminal that has gone) has nobody
