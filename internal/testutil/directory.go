@@ -147,92 +147,124 @@ func result(id int64, app ber.Tag, code uint16) []byte {
 }
 
 func (d *Directory) serve(c net.Conn) {
-	defer func() { _ = c.Close() }()
+	s := &dirSession{d: d, c: c, secure: !d.startTLS}
+	defer func() { _ = s.c.Close() }()
 	_ = c.SetDeadline(time.Now().Add(30 * time.Second))
-	secure := !d.startTLS
-	if secure {
-		c = tls.Server(c, d.tls)
+	if s.secure {
+		s.c = tls.Server(c, d.tls)
 	}
-	bound := ""
 	for {
-		p, err := ber.ReadPacket(c)
+		p, err := ber.ReadPacket(s.c)
 		if err != nil || len(p.Children) < 2 || d.Down.Load() {
 			return
 		}
-		id, _ := p.Children[0].Value.(int64)
-		op := p.Children[1]
-		if !secure && op.Tag != ldap.ApplicationExtendedRequest {
-			d.mu.Lock()
-			d.Clear = append(d.Clear, ldap.ApplicationMap[uint8(op.Tag)]) // #nosec G115 -- an application tag of LDAP is below 32
-			d.mu.Unlock()
-		}
-		switch op.Tag {
-		case ldap.ApplicationExtendedRequest:
-			if _, err := c.Write(result(id, ldap.ApplicationExtendedResponse, ldap.LDAPResultSuccess)); err != nil {
-				return
-			}
-			c, secure = tls.Server(c, d.tls), true
-		case ldap.ApplicationBindRequest:
-			d.Binds.Add(1)
-			dn := op.Children[1].Value.(string)
-			pw := op.Children[2].Data.String()
-			d.mu.Lock()
-			want, ok := d.passwords[dn]
-			d.mu.Unlock()
-			code := uint16(ldap.LDAPResultSuccess)
-			switch {
-			case pw == "": // as many servers do: a bind with no password "succeeds" as nobody
-				bound = ""
-			case !ok || want != pw:
-				code, bound = ldap.LDAPResultInvalidCredentials, ""
-			default:
-				bound = dn
-			}
-			if _, err := c.Write(result(id, ldap.ApplicationBindResponse, code)); err != nil {
-				return
-			}
-		case ldap.ApplicationSearchRequest:
-			d.Searches.Add(1)
-			filter, err := ldap.DecompileFilter(op.Children[6])
-			if err != nil {
-				return
-			}
-			d.mu.Lock()
-			d.Seen = append(d.Seen, filter)
-			entries := d.answers[filter]
-			d.mu.Unlock()
-			if bound == "" {
-				_, _ = c.Write(result(id, ldap.ApplicationSearchResultDone, ldap.LDAPResultInsufficientAccessRights))
-				continue
-			}
-			for _, e := range entries {
-				m := ber.NewSequence("message")
-				m.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagInteger, id, "id"))
-				r := ber.Encode(ber.ClassApplication, ber.TypeConstructed, ldap.ApplicationSearchResultEntry, nil, "entry")
-				r.AppendChild(str(e["dn"], "dn"))
-				attrs := ber.NewSequence("attributes")
-				for k, v := range e {
-					if k == "dn" {
-						continue
-					}
-					a := ber.NewSequence("attribute")
-					a.AppendChild(str(k, "type"))
-					set := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSet, nil, "values")
-					set.AppendChild(str(v, "value"))
-					a.AppendChild(set)
-					attrs.AppendChild(a)
-				}
-				r.AppendChild(attrs)
-				m.AppendChild(r)
-				if _, err := c.Write(m.Bytes()); err != nil {
-					return
-				}
-			}
-			if _, err := c.Write(result(id, ldap.ApplicationSearchResultDone, ldap.LDAPResultSuccess)); err != nil {
-				return
-			}
-		default:
+		if !s.handle(p) {
 			return
 		}
 	}
+}
+
+// dirSession is one connection to the false directory: whether it is secure now (TLS from the start, or after StartTLS), and who it is bound as.
+type dirSession struct {
+	d      *Directory
+	c      net.Conn
+	secure bool
+	bound  string
+}
+
+// handle answers one request, and says whether the connection goes on.
+func (s *dirSession) handle(p *ber.Packet) bool {
+	id, _ := p.Children[0].Value.(int64)
+	op := p.Children[1]
+	if !s.secure && op.Tag != ldap.ApplicationExtendedRequest {
+		s.d.mu.Lock()
+		s.d.Clear = append(s.d.Clear, ldap.ApplicationMap[uint8(op.Tag)]) // #nosec G115 -- an application tag of LDAP is below 32
+		s.d.mu.Unlock()
+	}
+	switch op.Tag {
+	case ldap.ApplicationExtendedRequest:
+		return s.startTLS(id)
+	case ldap.ApplicationBindRequest:
+		return s.bind(id, op)
+	case ldap.ApplicationSearchRequest:
+		return s.search(id, op)
+	}
+	return false
+}
+
+// startTLS answers the one extended request that the false directory knows, and goes on over TLS.
+func (s *dirSession) startTLS(id int64) bool {
+	if _, err := s.c.Write(result(id, ldap.ApplicationExtendedResponse, ldap.LDAPResultSuccess)); err != nil {
+		return false
+	}
+	s.c, s.secure = tls.Server(s.c, s.d.tls), true
+	return true
+}
+
+// bind answers a simple bind: a password that is the one of the DN binds as it, an empty one binds as nobody, any other is refused.
+func (s *dirSession) bind(id int64, op *ber.Packet) bool {
+	s.d.Binds.Add(1)
+	dn := op.Children[1].Value.(string)
+	pw := op.Children[2].Data.String()
+	s.d.mu.Lock()
+	want, ok := s.d.passwords[dn]
+	s.d.mu.Unlock()
+	code := uint16(ldap.LDAPResultSuccess)
+	switch {
+	case pw == "": // as many servers do: a bind with no password "succeeds" as nobody
+		s.bound = ""
+	case !ok || want != pw:
+		code, s.bound = ldap.LDAPResultInvalidCredentials, ""
+	default:
+		s.bound = dn
+	}
+	_, err := s.c.Write(result(id, ldap.ApplicationBindResponse, code))
+	return err == nil
+}
+
+// search answers a search with the entries that the test gave for its filter; a connection that is bound as nobody is refused.
+func (s *dirSession) search(id int64, op *ber.Packet) bool {
+	s.d.Searches.Add(1)
+	filter, err := ldap.DecompileFilter(op.Children[6])
+	if err != nil {
+		return false
+	}
+	s.d.mu.Lock()
+	s.d.Seen = append(s.d.Seen, filter)
+	entries := s.d.answers[filter]
+	s.d.mu.Unlock()
+	if s.bound == "" {
+		_, _ = s.c.Write(result(id, ldap.ApplicationSearchResultDone, ldap.LDAPResultInsufficientAccessRights))
+		return true
+	}
+	for _, e := range entries {
+		if _, err := s.c.Write(searchEntry(id, e)); err != nil {
+			return false
+		}
+	}
+	_, err = s.c.Write(result(id, ldap.ApplicationSearchResultDone, ldap.LDAPResultSuccess))
+	return err == nil
+}
+
+// searchEntry is the answer for one entry: its DN, and each of the other keys as an attribute with one value.
+func searchEntry(id int64, e map[string]string) []byte {
+	m := ber.NewSequence("message")
+	m.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagInteger, id, "id"))
+	r := ber.Encode(ber.ClassApplication, ber.TypeConstructed, ldap.ApplicationSearchResultEntry, nil, "entry")
+	r.AppendChild(str(e["dn"], "dn"))
+	attrs := ber.NewSequence("attributes")
+	for k, v := range e {
+		if k == "dn" {
+			continue
+		}
+		a := ber.NewSequence("attribute")
+		a.AppendChild(str(k, "type"))
+		set := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSet, nil, "values")
+		set.AppendChild(str(v, "value"))
+		a.AppendChild(set)
+		attrs.AppendChild(a)
+	}
+	r.AppendChild(attrs)
+	m.AppendChild(r)
+	return m.Bytes()
 }

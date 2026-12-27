@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,15 +24,8 @@ import (
 //
 // A token never has more than its account has (the account's grants and the token's scope must both allow), so making a token with a wide scope gives nothing that the account lacks.
 func (s *Server) api(w http.ResponseWriter, r *http.Request) {
-	switch strings.Trim(strings.TrimPrefix(r.URL.Path, apiPrefix), "/") {
-	case "login": // the one call that needs no token: the password is the credential
-		s.login(w, r)
-		return
-	case "password":
-		s.changePassword(w, r)
-		return
-	case "oidc/token": // the signature of a trusted issuer is the credential
-		s.exchange(w, r)
+	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, apiPrefix), "/")
+	if s.apiOpen(w, r, rest) {
 		return
 	}
 	p := s.principal(w, r, fail)
@@ -43,7 +37,7 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		unauthorized(w, fail)
 		return
 	}
-	parts := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, apiPrefix), "/"), "/")
+	parts := strings.Split(rest, "/")
 	if len(parts) == 2 && parts[0] == "ldap" && parts[1] == "ca" {
 		s.directoryCA(w, r, p)
 		return
@@ -51,37 +45,137 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 	if s.configure(w, r, p, parts) {
 		return
 	}
-	switch {
-	case len(parts) == 1 && parts[0] == "whoami" && r.Method == http.MethodGet:
+	s.apiCalled(w, r, p, parts)
+}
+
+// apiOpen answers the calls that need no token (the password, or the signature of a trusted issuer, is the credential) and says whether it did.
+func (s *Server) apiOpen(w http.ResponseWriter, r *http.Request, rest string) bool {
+	switch rest {
+	case "login":
+		s.login(w, r)
+	case "password":
+		s.changePassword(w, r)
+	case "oidc/token":
+		s.exchange(w, r)
+	default:
+		return false
+	}
+	return true
+}
+
+// apiCall is what the API does for a call that needs a token and is not one of the settings.
+type apiCall int
+
+const (
+	apiUnknown      apiCall = iota // 404: no such call
+	apiWhoami                      // who the token is
+	apiAccounts                    // list and create
+	apiDisable                     // disable an account
+	apiEnable                      // enable it again
+	apiSetPassword                 // set or clear the password of an account
+	apiCredentials                 // the credentials of the upstreams and of the directory
+	apiTokens                      // list and create
+	apiRevoke                      // revoke a token
+	apiAudit                       // the audit log
+	apiForget                      // forget what a proxy remembers as missing
+	apiCleanup                     // the cleanup of a repository
+	apiBrowse                      // what a token may read
+	apiTrashList                   // the trash
+	apiTrashRestore                // take something out of the trash
+	apiTrashPurge                  // remove something from it for good
+)
+
+// apiRule is one of the rules by which apiRoute chooses: the first part of the address, how many parts it has (0: any), what the third part is ("": any) and which methods take it (nil: any).
+type apiRule struct {
+	first   string
+	parts   int
+	third   string
+	methods []string
+	call    apiCall
+}
+
+// apiRules are tried in order, and the first that fits is the call.
+var apiRules = []apiRule{
+	{"whoami", 1, "", []string{http.MethodGet}, apiWhoami},
+	{"accounts", 1, "", nil, apiAccounts},
+	{"accounts", 3, "disable", []string{http.MethodPost}, apiDisable},
+	{"accounts", 3, "enable", []string{http.MethodPost}, apiEnable},
+	{"accounts", 3, "password", nil, apiSetPassword},
+	{"credentials", 0, "", nil, apiCredentials},
+	{"tokens", 1, "", nil, apiTokens},
+	{"tokens", 2, "", []string{http.MethodDelete}, apiRevoke},
+	{"audit", 1, "", []string{http.MethodGet}, apiAudit},
+	{"repositories", 3, "forget", []string{http.MethodPost}, apiForget},
+	{"repositories", 3, "cleanup", []string{http.MethodGet, http.MethodPost}, apiCleanup},
+	{"browse", 0, "", nil, apiBrowse},
+	{"trash", 1, "", []string{http.MethodGet}, apiTrashList},
+	{"trash", 3, "restore", []string{http.MethodPost}, apiTrashRestore},
+	{"trash", 2, "", []string{http.MethodDelete}, apiTrashPurge},
+}
+
+func (a apiRule) fits(parts []string, method string) bool {
+	if parts[0] != a.first || (a.parts != 0 && len(parts) != a.parts) || (a.third != "" && parts[2] != a.third) {
+		return false
+	}
+	return a.methods == nil || slices.Contains(a.methods, method)
+}
+
+// apiRoute says what the API does for the parts of an address (the path after /api/v1/, split at the slashes) and a method.
+func apiRoute(parts []string, method string) apiCall {
+	for _, rule := range apiRules {
+		if rule.fits(parts, method) {
+			return rule.call
+		}
+	}
+	return apiUnknown
+}
+
+// apiCalled answers a call that needs a token and is not one of the settings.
+func (s *Server) apiCalled(w http.ResponseWriter, r *http.Request, p *auth.Principal, parts []string) {
+	call := apiRoute(parts, r.Method)
+	if call >= apiForget {
+		s.apiCalledOfRepositories(w, r, p, parts, call)
+		return
+	}
+	switch call {
+	case apiWhoami:
 		reply(w, http.StatusOK, map[string]any{"account": p.Account, "admin": p.Admin, "token": p.Token, "scope": p.Scope})
-	case len(parts) == 1 && parts[0] == "accounts":
+	case apiAccounts:
 		s.accounts(w, r, p)
-	case len(parts) == 3 && parts[0] == "accounts" && r.Method == http.MethodPost && (parts[2] == "disable" || parts[2] == "enable"):
-		s.disable(w, r, p, parts[1], parts[2] == "disable")
-	case len(parts) == 3 && parts[0] == "accounts" && parts[2] == "password":
+	case apiDisable:
+		s.disable(w, r, p, parts[1], true)
+	case apiEnable:
+		s.disable(w, r, p, parts[1], false)
+	case apiSetPassword:
 		s.setPassword(w, r, p, parts[1])
-	case parts[0] == "credentials":
+	case apiCredentials:
 		s.credentials(w, r, p, strings.Join(parts[1:], "/"))
-	case len(parts) == 1 && parts[0] == "tokens":
+	case apiTokens:
 		s.tokens(w, r, p)
-	case len(parts) == 2 && parts[0] == "tokens" && r.Method == http.MethodDelete:
+	case apiRevoke:
 		s.revoke(w, r, p, parts[1])
-	case len(parts) == 1 && parts[0] == "audit" && r.Method == http.MethodGet:
+	case apiAudit:
 		s.auditList(w, r, p)
-	case len(parts) == 3 && parts[0] == "repositories" && parts[2] == "forget" && r.Method == http.MethodPost:
-		s.forget(w, r, p, parts[1])
-	case len(parts) == 3 && parts[0] == "repositories" && parts[2] == "cleanup" && (r.Method == http.MethodGet || r.Method == http.MethodPost):
-		s.cleanup(w, r, p, parts[1])
-	case parts[0] == "browse":
-		s.browse(w, r, p, parts[1:])
-	case len(parts) == 1 && parts[0] == "trash" && r.Method == http.MethodGet:
-		s.trashList(w, r, p)
-	case len(parts) == 3 && parts[0] == "trash" && parts[2] == "restore" && r.Method == http.MethodPost:
-		s.trashRestore(w, r, p, parts[1])
-	case len(parts) == 2 && parts[0] == "trash" && r.Method == http.MethodDelete:
-		s.trashPurge(w, r, p, parts[1])
 	default:
 		fail(w, http.StatusNotFound, "no such call")
+	}
+}
+
+// apiCalledOfRepositories answers the calls on the repositories, on what a token may browse and on the trash: the ones from apiForget on.
+func (s *Server) apiCalledOfRepositories(w http.ResponseWriter, r *http.Request, p *auth.Principal, parts []string, call apiCall) {
+	switch call {
+	case apiForget:
+		s.forget(w, r, p, parts[1])
+	case apiCleanup:
+		s.cleanup(w, r, p, parts[1])
+	case apiBrowse:
+		s.browse(w, r, p, parts[1:])
+	case apiTrashList:
+		s.trashList(w, r, p)
+	case apiTrashRestore:
+		s.trashRestore(w, r, p, parts[1])
+	case apiTrashPurge:
+		s.trashPurge(w, r, p, parts[1])
 	}
 }
 

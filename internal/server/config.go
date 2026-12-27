@@ -64,58 +64,20 @@ var plural = map[string]string{"repositories": settings.KindRepository, "issuers
 
 // configure answers the calls of the settings; false when the address is not one of them.
 func (s *Server) configure(w http.ResponseWriter, r *http.Request, p *auth.Principal, parts []string) bool {
-	var kind, name string
-	list := ""
-	switch {
-	case len(parts) == 1 && (plural[parts[0]] != "" || parts[0] == "rights" || parts[0] == "settings"):
-		list = parts[0]
-	case len(parts) == 2 && plural[parts[0]] != "":
-		kind, name = plural[parts[0]], parts[1]
-	case len(parts) == 1 && (parts[0] == "ldap" || parts[0] == "server"):
-		kind = parts[0] // the kinds have these words
-	case len(parts) >= 3 && (parts[0] == "accounts" || parts[0] == "groups") && parts[len(parts)-1] == "rights":
-		// the name of a group of a directory may have "/" in it
-		of := strings.Join(parts[1:len(parts)-1], "/")
-		if parts[0] == "accounts" {
-			if len(parts) != 3 {
-				return false
-			}
-			kind, name = settings.KindRights, settings.Subject(of, "")
-		} else {
-			kind, name = settings.KindRights, settings.Subject("", of)
-		}
-	default:
+	list, kind, name, ok := configRoute(parts)
+	if !ok {
 		return false
 	}
-	switch {
-	case r.Method == http.MethodGet:
-		if !s.admin(w, r, p, "settings.read") {
-			return true
-		}
-	case r.Method == http.MethodPut && kind != "":
-		if !s.admin(w, r, p, "settings.write") {
-			return true
-		}
-	case r.Method == http.MethodDelete && kind != "":
-		if !s.admin(w, r, p, "settings.delete") {
-			return true
-		}
-	default:
+	action := configAction(r.Method, kind)
+	if action == "" {
 		fail(w, http.StatusMethodNotAllowed, "GET, PUT or DELETE")
 		return true
 	}
+	if !s.admin(w, r, p, action) {
+		return true
+	}
 	if r.Method == http.MethodGet {
-		set := s.Settings.Load()
-		if err := s.Reload(r.Context()); err == nil { // what another replica wrote a moment ago is read here too
-			set = s.Settings.Load()
-		}
-		if list != "" {
-			listSettings(w, set, list)
-		} else if v := one(set, kind, name); v != nil {
-			reply(w, http.StatusOK, v)
-		} else {
-			fail(w, http.StatusNotFound, settings.ErrNotFound.Error())
-		}
+		s.configRead(w, r, list, kind, name)
 		return true
 	}
 	if s.Config == nil {
@@ -128,6 +90,62 @@ func (s *Server) configure(w http.ResponseWriter, r *http.Request, p *auth.Princ
 	}
 	s.write(w, r, p, kind, name)
 	return true
+}
+
+// configRoute says what an address of the API is about, when it is about the settings: a list of them (list), or one of a kind (kind and name); ok is false when it is not about the settings.
+func configRoute(parts []string) (list, kind, name string, ok bool) {
+	switch {
+	case len(parts) == 1 && (plural[parts[0]] != "" || parts[0] == "rights" || parts[0] == "settings"):
+		return parts[0], "", "", true
+	case len(parts) == 2 && plural[parts[0]] != "":
+		return "", plural[parts[0]], parts[1], true
+	case len(parts) == 1 && (parts[0] == "ldap" || parts[0] == "server"):
+		return "", parts[0], "", true // the kinds have these words
+	}
+	if subject, ok := rightsSubject(parts); ok {
+		return "", settings.KindRights, subject, true
+	}
+	return "", "", "", false
+}
+
+// rightsSubject is the subject of an address that is about rights: accounts/<name>/rights or groups/<name>/rights (the name of a group of a directory may have "/" in it).
+func rightsSubject(parts []string) (string, bool) {
+	if len(parts) < 3 || (parts[0] != "accounts" && parts[0] != "groups") || parts[len(parts)-1] != "rights" {
+		return "", false
+	}
+	of := strings.Join(parts[1:len(parts)-1], "/")
+	if parts[0] == "accounts" {
+		return settings.Subject(of, ""), len(parts) == 3
+	}
+	return settings.Subject("", of), true
+}
+
+// configAction is the name of the action that a call on the settings is audited as, and so what it needs the right for; "" for a method that the call does not take (a write or a delete of a list).
+func configAction(method, kind string) string {
+	switch {
+	case method == http.MethodGet:
+		return "settings.read"
+	case method == http.MethodPut && kind != "":
+		return "settings.write"
+	case method == http.MethodDelete && kind != "":
+		return "settings.delete"
+	}
+	return ""
+}
+
+// configRead answers a read of the settings: a list, or one of a kind. What another replica wrote a moment ago is read here too.
+func (s *Server) configRead(w http.ResponseWriter, r *http.Request, list, kind, name string) {
+	set := s.Settings.Load()
+	if err := s.Reload(r.Context()); err == nil {
+		set = s.Settings.Load()
+	}
+	if list != "" {
+		listSettings(w, set, list)
+	} else if v := one(set, kind, name); v != nil {
+		reply(w, http.StatusOK, v)
+	} else {
+		fail(w, http.StatusNotFound, settings.ErrNotFound.Error())
+	}
 }
 
 type rights struct {
