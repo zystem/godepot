@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"runtime/debug"
 	"strconv"
@@ -19,13 +20,27 @@ import (
 	"time"
 )
 
-// TestMain lets the test binary be the tool: a run with TOOL_AS_MAIN set is the program, with the flags that follow.
+// tool is the path of the tool built for the tests. It is built with the go tool and not run as the test binary: a test binary made with -coverpkg of other packages prints "program not built with -cover"
+// at its end, after the output that the tests compare.
+var tool string
+
+// TestMain builds the tool once.
 func TestMain(m *testing.M) {
-	if os.Getenv("TOOL_AS_MAIN") == "1" {
-		main()
-		os.Exit(0)
+	dir, err := os.MkdirTemp("", "tool-test-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "TestMain:", err)
+		os.Exit(1)
 	}
-	os.Exit(m.Run())
+	tool = filepath.Join(dir, "tool")
+	build := exec.Command("go", "build", "-o", tool, ".")
+	if out, err := build.CombinedOutput(); err != nil {
+		fmt.Fprintf(os.Stderr, "TestMain: go build: %v\n%s", err, out)
+		_ = os.RemoveAll(dir)
+		os.Exit(1)
+	}
+	code := m.Run()
+	_ = os.RemoveAll(dir)
+	os.Exit(code)
 }
 
 // registry is an OCI door of the test: it keeps what is sent to it, as godepot does, and can be told to answer wrongly.
@@ -164,8 +179,7 @@ var (
 // run runs the tool as a process and gives its exit code and its output, with the times, the memory and the pointers cut out.
 func run(t *testing.T, srv *httptest.Server, args ...string) (int, string) {
 	t.Helper()
-	cmd := exec.Command(os.Args[0], append([]string{"-url", srv.URL, "-token", "t", "-name", "reg/big"}, args...)...)
-	cmd.Env = append(os.Environ(), "TOOL_AS_MAIN=1")
+	cmd := exec.Command(tool, append([]string{"-url", srv.URL, "-token", "t", "-name", "reg/big"}, args...)...)
 	out, err := cmd.CombinedOutput()
 	code := 0
 	if err != nil {
