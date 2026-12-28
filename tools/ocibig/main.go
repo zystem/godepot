@@ -1,5 +1,5 @@
 // ocibig is a probe of step 4 of the plan (docs/plan.md): a big layer pushed and pulled through the OCI door of a running godepot, with the memory of the program read from /proc, and clients that read
-// slowly or not at all. It is not part of the program and not tested; docs/oci.md records what was run.
+// slowly or not at all. It is not part of the program; its parts are tested (main_test.go runs it as a process against a false OCI door), and docs/oci.md records what was run against godepot.
 //
 //	go run ./tools/ocibig -url http://127.0.0.1:18100 -token $T -name reg/big -pid $(pgrep -f 'godepot serve') -mib 10240
 //	go run ./tools/ocibig -url ... -name reg/big -mib 2048 -chunk-mib 64      # the same, in parts
@@ -130,37 +130,65 @@ func main() {
 	r := &reader{}
 	r.g, r.s = newGen(size, 7)
 
+	loc := startUpload()
+	if *chunk == 0 {
+		sendOnePatch(loc, r)
+	} else {
+		sendParts(loc, r, size)
+	}
+	sent := time.Since(start)
+	d := r.s.hex()
+	t2 := time.Now()
+	finishUpload(loc, d)
+	fmt.Printf("pushed %d MiB (%s) in parts of %d MiB: bytes sent in %s, the end of the upload in %s; %s\n", *mib, d, *chunk, sent.Round(time.Millisecond), time.Since(t2).Round(time.Millisecond), hwm(*pid))
+	if *skipGet {
+		return
+	}
+	pullAndCheck(d)
+	checkRange(d, size)
+	fmt.Printf("digest: %s\n", d)
+}
+
+// startUpload opens an upload and gives the address that the next requests of it go to.
+func startUpload() string {
 	resp, err := do("POST", *url+"/v2/"+*name+"/blobs/uploads/", nil)
 	if err != nil || resp.StatusCode != 202 {
 		die("start: %v %v", err, resp)
 	}
 	loc := resp.Header.Get("Location")
 	drop(resp)
-	if *chunk == 0 {
-		resp, err = do("PATCH", *url+loc, r, "Content-Type", "application/octet-stream")
+	return loc
+}
+
+// sendOnePatch sends the whole layer in one PATCH.
+func sendOnePatch(loc string, r io.Reader) {
+	resp, err := do("PATCH", *url+loc, r, "Content-Type", "application/octet-stream")
+	if err != nil || resp.StatusCode != 202 {
+		die("patch: %v %v", err, resp)
+	}
+	drop(resp)
+}
+
+// sendParts sends the layer in parts of -chunk-mib MiB, the last one what is left.
+func sendParts(loc string, r io.Reader, size int64) {
+	var off int64
+	for off < size {
+		n := *chunk << 20
+		if off+n > size {
+			n = size - off
+		}
+		resp, err := do("PATCH", *url+loc, io.LimitReader(r, n), "Content-Type", "application/octet-stream", "Content-Length", strconv.FormatInt(n, 10), "Content-Range", fmt.Sprintf("%d-%d", off, off+n-1))
 		if err != nil || resp.StatusCode != 202 {
-			die("patch: %v %v", err, resp)
+			die("patch at %d: %v %v", off, err, resp)
 		}
 		drop(resp)
-	} else {
-		var off int64
-		for off < size {
-			n := *chunk << 20
-			if off+n > size {
-				n = size - off
-			}
-			resp, err = do("PATCH", *url+loc, io.LimitReader(r, n), "Content-Type", "application/octet-stream", "Content-Length", strconv.FormatInt(n, 10), "Content-Range", fmt.Sprintf("%d-%d", off, off+n-1))
-			if err != nil || resp.StatusCode != 202 {
-				die("patch at %d: %v %v", off, err, resp)
-			}
-			drop(resp)
-			off += n
-		}
+		off += n
 	}
-	sent := time.Since(start)
-	d := r.s.hex()
-	t2 := time.Now()
-	resp, err = do("PUT", *url+loc+"?digest="+d, nil)
+}
+
+// finishUpload ends the upload with the digest that the bytes sent have.
+func finishUpload(loc, d string) {
+	resp, err := do("PUT", *url+loc+"?digest="+d, nil)
 	if err != nil {
 		die("put: %v", err)
 	}
@@ -169,13 +197,12 @@ func main() {
 		die("put: %v %s", resp, b)
 	}
 	drop(resp)
-	fmt.Printf("pushed %d MiB (%s) in parts of %d MiB: bytes sent in %s, the end of the upload in %s; %s\n", *mib, d, *chunk, sent.Round(time.Millisecond), time.Since(t2).Round(time.Millisecond), hwm(*pid))
-	if *skipGet {
-		return
-	}
+}
 
+// pullAndCheck pulls the layer back and ends the run with 1 when its digest is not the one that was pushed.
+func pullAndCheck(d string) {
 	t3 := time.Now()
-	resp, err = do("GET", *url+"/v2/"+*name+"/blobs/"+d, nil)
+	resp, err := do("GET", *url+"/v2/"+*name+"/blobs/"+d, nil)
 	if err != nil || resp.StatusCode != 200 {
 		die("get: %v %v", err, resp)
 	}
@@ -190,9 +217,12 @@ func main() {
 	if got != d {
 		os.Exit(1)
 	}
-	// A range from the middle.
+}
+
+// checkRange asks for 1 KiB from the middle of the layer and compares it with the same bytes of the generator.
+func checkRange(d string, size int64) {
 	from := size / 2
-	resp, err = do("GET", *url+"/v2/"+*name+"/blobs/"+d, nil, "Range", fmt.Sprintf("bytes=%d-%d", from, from+1023))
+	resp, err := do("GET", *url+"/v2/"+*name+"/blobs/"+d, nil, "Range", fmt.Sprintf("bytes=%d-%d", from, from+1023))
 	if err != nil || resp.StatusCode != 206 {
 		die("range: %v %v", err, resp)
 	}
@@ -215,7 +245,6 @@ func main() {
 	want := make([]byte, 1024)
 	_, _ = g2.rng.Read(want) // ChaCha8.Read never returns an error
 	fmt.Printf("range of 1 KiB from the middle equal: %v\n", bytes.Equal(b, want))
-	fmt.Printf("digest: %s\n", d)
 }
 
 // slowClients opens downloads and does not read them, and says how godepot answers the ones over its limit and what it does with the ones that do not read.
