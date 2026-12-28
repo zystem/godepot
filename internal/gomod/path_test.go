@@ -20,6 +20,7 @@ func TestParsePaths(t *testing.T) {
 		"", "list", "a/@v/", "a/@v/v1.0.0", "a/@v/v1.0.0.txt", "a/@v/1.0.0.zip", "a/@v/v1.0.zip", "a/@v/v01.0.0.zip", "a/@v/V1.0.0.zip",
 		"A/b/@v/list", "a/../b/@v/list", "a/./b/@latest", "a//b/@latest", "-a/@latest", "a!/@latest", "a!1/@latest", "a b/@latest", "@v/list", "/@latest",
 		"a/@v/v1.0.0-x/../y.zip", "a/@v/list/x",
+		"0/@v/v10000000000000000000.0.0.mod", "a/@v/v1.99999999999999999999.0.info", "a/@v/v1.0.99999999999999999999-rc.1.zip", // a number that does not fit an int: found by the fuzzing, 2026-12-28
 	} {
 		if got, ok := parse(path); ok {
 			t.Errorf("parse(%q) accepted: %+v", path, got)

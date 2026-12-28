@@ -55,7 +55,9 @@ func parse(path string) (target, bool) {
 			if _, ok := unescape(v); !ok {
 				return target{}, false
 			}
-			if u, _ := unescape(v); len(u) > maxVersion || !versionRE.MatchString(u) {
+			// A version that the pattern takes but whose number does not fit an int (v10000000000000000000.0.0) is no version here: the list and the policy compare versions by number.
+			u, _ := unescape(v)
+			if _, ok := parseSemver(u); len(u) > maxVersion || !ok {
 				return target{}, false
 			}
 			return target{module: mod, kind: k, version: v}, true
