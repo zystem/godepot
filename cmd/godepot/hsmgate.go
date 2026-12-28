@@ -101,72 +101,96 @@ func (a *app) resealTo(ctx context.Context, to string, dry bool) error {
 		fprintf(a.out, "the database is sealed in the mode %s already: nothing to do\n", to)
 		return nil
 	}
-	fail := func(err error) error { return fmt.Errorf("reseal -to %s: %w", to, err) }
-	if to == seal.ModeRows && a.cfg.Hsmgate.Key == "" {
-		return fail(errors.New("GODEPOT_HSMGATE_URL, _KEY, _CERT and _KEYFILE are required"))
-	}
-	if a.cfg.SealKeyFile == "" {
-		return fail(errNoSealKey)
-	}
-	h := (*seal.Hsmgate)(nil)
-	if a.cfg.Hsmgate.Used() {
-		if h, err = a.hsmgate(); err != nil {
-			return fail(err)
-		}
+	h, err := a.resealReady(to)
+	if err != nil {
+		return resealFailed(to, err)
 	}
 	var n int
+	var done bool
 	switch {
 	case to == seal.ModeRows && mode == seal.ModeRows:
-		return fail(fmt.Errorf("the database is sealed with the key %q of hsmgate: a move to another key is not made by this command", key))
+		err = fmt.Errorf("the database is sealed with the key %q of hsmgate: a move to another key is not made by this command", key)
 	case to == seal.ModeRows:
-		// from the key file (a database with no mode has nothing to move: the file is not needed, and no key is made)
-		if mode == "" {
-			err = a.untilHsmgate(ctx, "the seal test", func() error { return seal.OpenRows(ctx, a.db, h, time.Now()) })
-			if err != nil {
-				return fail(err)
-			}
-			fprintf(a.out, "the database had no secrets sealed: it is now in the mode %s, with the key %q\n", to, h.KeyName)
-			return nil
-		}
-		old, err := seal.ReadKey(a.cfg.SealKeyFile)
-		if err != nil {
-			return fail(fmt.Errorf("the seal key: %w", err))
-		}
-		err = a.untilHsmgate(ctx, "the move", func() (e error) { n, e = a.secrets.Convert(ctx, seal.Local(old), h, dry); return e })
-		if err != nil {
-			return fail(err)
-		}
+		n, done, err = a.resealToRows(ctx, mode, h, dry)
 	default: // to local, from hsmgate-rows
-		if h == nil {
-			return fail(errors.New("the database is sealed by hsmgate: its settings (GODEPOT_HSMGATE_*) are needed to open the secrets"))
-		}
-		if mode == "" {
-			if _, _, err := seal.Open(ctx, a.db, a.cfg.SealKeyFile, time.Now()); err != nil {
-				return fail(err)
-			}
-			fprintln(a.out, "the database had no secrets sealed: it is now in the mode local")
-			return nil
-		}
-		next, _, err := seal.MakeKey(a.cfg.SealKeyFile)
-		if err != nil {
-			return fail(fmt.Errorf("the seal key: %w", err))
-		}
-		err = a.untilHsmgate(ctx, "the move", func() (e error) { n, e = a.secrets.Convert(ctx, h, seal.Local(next), dry); return e })
-		if err != nil {
-			return fail(err)
-		}
+		n, done, err = a.resealToLocal(ctx, mode, h, dry)
 	}
+	if err != nil {
+		return resealFailed(to, err)
+	}
+	if done {
+		return nil
+	}
+	a.resealReport(ctx, to, mode, h, n, dry)
+	return nil
+}
+
+func resealFailed(to string, err error) error { return fmt.Errorf("reseal -to %s: %w", to, err) }
+
+// resealReady checks what a move needs before anything is read: the settings of hsmgate for a move to it, the key file, and the client of hsmgate when its settings were given (nil when they were not).
+func (a *app) resealReady(to string) (*seal.Hsmgate, error) {
+	if to == seal.ModeRows && a.cfg.Hsmgate.Key == "" {
+		return nil, errors.New("GODEPOT_HSMGATE_URL, _KEY, _CERT and _KEYFILE are required")
+	}
+	if a.cfg.SealKeyFile == "" {
+		return nil, errNoSealKey
+	}
+	if !a.cfg.Hsmgate.Used() {
+		return nil, nil
+	}
+	return a.hsmgate()
+}
+
+// resealToRows moves the secrets from the key file to hsmgate. A database with no mode has nothing to move: the file is not needed, and no key is made; done is true then, and what was to be said is said.
+func (a *app) resealToRows(ctx context.Context, mode string, h *seal.Hsmgate, dry bool) (n int, done bool, err error) {
+	if mode == "" {
+		err = a.untilHsmgate(ctx, "the seal test", func() error { return seal.OpenRows(ctx, a.db, h, time.Now()) })
+		if err != nil {
+			return 0, false, err
+		}
+		fprintf(a.out, "the database had no secrets sealed: it is now in the mode %s, with the key %q\n", seal.ModeRows, h.KeyName)
+		return 0, true, nil
+	}
+	old, err := seal.ReadKey(a.cfg.SealKeyFile)
+	if err != nil {
+		return 0, false, fmt.Errorf("the seal key: %w", err)
+	}
+	err = a.untilHsmgate(ctx, "the move", func() (e error) { n, e = a.secrets.Convert(ctx, seal.Local(old), h, dry); return e })
+	return n, false, err
+}
+
+// resealToLocal moves the secrets from hsmgate to a new key in the key file; done is true for a database with no mode, as in resealToRows.
+func (a *app) resealToLocal(ctx context.Context, mode string, h *seal.Hsmgate, dry bool) (n int, done bool, err error) {
+	if h == nil {
+		return 0, false, errors.New("the database is sealed by hsmgate: its settings (GODEPOT_HSMGATE_*) are needed to open the secrets")
+	}
+	if mode == "" {
+		if _, _, err := seal.Open(ctx, a.db, a.cfg.SealKeyFile, time.Now()); err != nil {
+			return 0, false, err
+		}
+		fprintln(a.out, "the database had no secrets sealed: it is now in the mode local")
+		return 0, true, nil
+	}
+	next, _, err := seal.MakeKey(a.cfg.SealKeyFile)
+	if err != nil {
+		return 0, false, fmt.Errorf("the seal key: %w", err)
+	}
+	err = a.untilHsmgate(ctx, "the move", func() (e error) { n, e = a.secrets.Convert(ctx, h, seal.Local(next), dry); return e })
+	return n, false, err
+}
+
+// resealReport says what a move did, and writes it to the audit log; a dry run wrote nothing and says so.
+func (a *app) resealReport(ctx context.Context, to, mode string, h *seal.Hsmgate, n int, dry bool) {
 	if dry {
 		fprintf(a.out, "dry run: %d secrets were opened and sealed again and opened once more, and nothing was written; the database is still in the mode %s\n", n, mode)
-		return nil
+		return
 	}
 	a.audit.Record(ctx, audit.Event{Actor: "cli", Action: "seal.reseal", Result: audit.OK, Detail: fmt.Sprintf("%d secrets, mode %s to %s", n, mode, to)})
 	if to == seal.ModeRows {
 		fprintf(a.out, "%d secrets are sealed by hsmgate (key %q): give every replica GODEPOT_SEAL_MODE=%s and the settings of hsmgate, and restart it; the key file may be kept as a copy\n", n, h.KeyName, seal.ModeRows)
-	} else {
-		fprintf(a.out, "%d secrets are sealed with the key of %s: take GODEPOT_SEAL_MODE=%s out (or set it to local), give every replica that file as GODEPOT_SEAL_KEY_FILE, and restart it\n", n, a.cfg.SealKeyFile, seal.ModeRows)
+		return
 	}
-	return nil
+	fprintf(a.out, "%d secrets are sealed with the key of %s: take GODEPOT_SEAL_MODE=%s out (or set it to local), give every replica that file as GODEPOT_SEAL_KEY_FILE, and restart it\n", n, a.cfg.SealKeyFile, seal.ModeRows)
 }
 
 // sealBlobgateSecret prints the ciphertext of the secret of the tenant, for GODEPOT_BLOBGATE_SECRET_SEALED. The secret is the first line of the standard input (never an argument). It needs only the settings
