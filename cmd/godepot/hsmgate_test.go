@@ -166,26 +166,57 @@ func (h *hsmgateStandIn) setup(t *testing.T) Hsmgate {
 	return Hsmgate{URL: h.URL, Key: "godepot", CertFile: "x", KeyFile: "x"}
 }
 
+// modesRun is one run of hsmgateModes: what its steps share.
+type modesRun struct {
+	t            *testing.T
+	hs           hsmService
+	hcfg         Hsmgate
+	ctx          context.Context
+	db           *meta.Rqlite
+	h            *seal.Hsmgate // the client of hsmgate, made when the database is in the mode hsmgate-rows
+	keyFile      string
+	tenantSecret string
+	sealed       string // the tenant secret, sealed by hsmgate
+}
+
 func hsmgateModes(t *testing.T, hs hsmService) {
 	standEnv(t)
-	ctx := context.Background()
-	hcfg := hs.setup(t)
-	keyFile := os.Getenv("GODEPOT_SEAL_KEY_FILE")
-	tenantSecret := os.Getenv("GODEPOT_BLOBGATE_SECRET")
-	if err := os.Remove(keyFile); err != nil && !os.IsNotExist(err) {
+	m := &modesRun{t: t, hs: hs, ctx: context.Background(), hcfg: hs.setup(t)}
+	m.keyFile = os.Getenv("GODEPOT_SEAL_KEY_FILE")
+	m.tenantSecret = os.Getenv("GODEPOT_BLOBGATE_SECRET")
+	if err := os.Remove(m.keyFile); err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
+	m.sealTheTenantSecret()
+	m.validateWithTheSealedSecret()
+	m.makeALocalDatabase()
+	m.moveToHsmgate()
+	m.serveInTheModeHsmgateRows()
+	m.backToTheKeyFile()
+}
 
-	// the tenant secret, sealed from the command line: the context names the tenant, and only an opened-again value is printed
+// read gives a secret of a store, and stops the test when it cannot.
+func (m *modesRun) read(s *seal.Store, name string) string {
+	m.t.Helper()
+	v, _, err := s.Get(m.ctx, name)
+	if err != nil {
+		m.t.Fatalf("%s: %v", name, err)
+	}
+	return v
+}
+
+// sealTheTenantSecret seals it from the command line: the context names the tenant, and only an opened-again value is printed.
+func (m *modesRun) sealTheTenantSecret() {
+	t := m.t
 	stdinWas := stdin
-	stdin = strings.NewReader(tenantSecret + "\n")
+	stdin = strings.NewReader(m.tenantSecret + "\n")
 	code, out, errs := runCmd("seal-blobgate-secret")
 	stdin = stdinWas
-	sealed := strings.TrimSpace(out)
-	if code != 0 || !strings.HasPrefix(sealed, "vault:v1:") || !hs.sawContext("godepot/blobgate-secret/v1|"+os.Getenv("GODEPOT_BLOBGATE_TENANT")) {
+	m.sealed = strings.TrimSpace(out)
+	if code != 0 || !strings.HasPrefix(m.sealed, "vault:v1:") || !m.hs.sawContext("godepot/blobgate-secret/v1|"+os.Getenv("GODEPOT_BLOBGATE_TENANT")) {
 		t.Fatalf("seal-blobgate-secret: %d %q %q", code, out, errs)
 	}
-	if strings.Contains(out+errs, tenantSecret) {
+	if strings.Contains(out+errs, m.tenantSecret) {
 		t.Fatal("the secret was printed")
 	}
 	stdin = strings.NewReader("short\n")
@@ -193,15 +224,18 @@ func hsmgateModes(t *testing.T, hs hsmService) {
 		t.Fatalf("a short secret: %d %q", code, errs)
 	}
 	stdin = stdinWas
+}
 
-	// a program with only the sealed secret: validate opens it and uses blobgate with it; both given is refused
+// validateWithTheSealedSecret runs a program with only the sealed secret: validate opens it and uses blobgate with it; both given is refused.
+func (m *modesRun) validateWithTheSealedSecret() {
+	t := m.t
 	t.Setenv("GODEPOT_BLOBGATE_SECRET", "")
-	t.Setenv("GODEPOT_BLOBGATE_SECRET_SEALED", sealed)
-	code, out, errs = runCmd("validate")
+	t.Setenv("GODEPOT_BLOBGATE_SECRET_SEALED", m.sealed)
+	code, out, errs := runCmd("validate")
 	if code != 0 || !strings.Contains(out, "blobgate secret: sealed by hsmgate, and opened") || !strings.Contains(out, "store: ok") {
 		t.Fatalf("validate with the sealed secret: %d %q %q", code, out, errs)
 	}
-	t.Setenv("GODEPOT_BLOBGATE_SECRET", tenantSecret)
+	t.Setenv("GODEPOT_BLOBGATE_SECRET", m.tenantSecret)
 	if code, _, errs = runCmd("validate"); code != exitFailed || !strings.Contains(errs, "say which one is meant") {
 		t.Fatalf("both secrets: %d %q", code, errs)
 	}
@@ -210,34 +244,33 @@ func hsmgateModes(t *testing.T, hs hsmService) {
 	if code, _, errs = runCmd("validate"); code != exitFailed || !strings.Contains(errs, "GODEPOT_BLOBGATE_SECRET_SEALED") {
 		t.Fatalf("a ciphertext that does not open: %d %q", code, errs)
 	}
-	t.Setenv("GODEPOT_BLOBGATE_SECRET_SEALED", sealed)
+	t.Setenv("GODEPOT_BLOBGATE_SECRET_SEALED", m.sealed)
+}
 
-	// a database in the mode local, with passwords in it (and the proxy repositories that two of them are for)
-	db := meta.NewRqlite(os.Getenv("GODEPOT_RQLITE_URL"))
+// makeALocalDatabase makes a database in the mode local, with passwords in it (and the proxy repositories that two of them are for).
+func (m *modesRun) makeALocalDatabase() {
+	t := m.t
+	m.db = meta.NewRqlite(os.Getenv("GODEPOT_RQLITE_URL"))
 	putSettings(t, `{"repositories": [
 	  {"name": "hub", "format": "raw", "kind": "proxy", "upstream": {"url": "https://example.org", "username": "u"}},
 	  {"name": "npm", "format": "npm", "kind": "proxy", "upstream": {"url": "https://registry.npmjs.org"}}], "grants": []}`, nil)
-	key, _, err := seal.Open(ctx, db, keyFile, time.Now())
+	key, _, err := seal.Open(m.ctx, m.db, m.keyFile, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	local := &seal.Store{DB: db, Key: key}
+	local := &seal.Store{DB: m.db, Key: key}
 	for name, v := range map[string]string{"upstream/hub": "hub-password-hub", "ldap": "directory-password"} {
-		if err := local.Set(ctx, name, v, "root"); err != nil {
+		if err := local.Set(m.ctx, name, v, "root"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	read := func(s *seal.Store, name string) string {
-		t.Helper()
-		v, _, err := s.Get(ctx, name)
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		return v
-	}
+}
 
-	// the move: a dry run writes nothing, the real one moves both, a second one has nothing to do
-	if code, out, errs = runCmd("reseal", "-to", "hsmgate-rows", "-dry-run"); code != 0 || !strings.Contains(out, "dry run: 2 secrets") || !strings.Contains(out, "nothing was written") {
+// moveToHsmgate moves the secrets: a dry run writes nothing, the real one moves both, a second one has nothing to do; a replica in the mode local is refused.
+func (m *modesRun) moveToHsmgate() {
+	t := m.t
+	code, out, errs := runCmd("reseal", "-to", "hsmgate-rows", "-dry-run")
+	if code != 0 || !strings.Contains(out, "dry run: 2 secrets") || !strings.Contains(out, "nothing was written") {
 		t.Fatalf("dry run: %d %q %q", code, out, errs)
 	}
 	t.Logf("reseal -to hsmgate-rows -dry-run:\n%s", out)
@@ -256,111 +289,141 @@ func hsmgateModes(t *testing.T, hs hsmService) {
 		t.Fatalf("validate in the wrong mode: %d %q", code, errs)
 	}
 	t.Logf("validate in the mode local, the database in hsmgate-rows:\n%s", errs)
-	// in the mode hsmgate-rows, with no key file at all
+	m.validateInTheModeHsmgateRows()
+}
+
+// validateInTheModeHsmgateRows switches the mode on, with no key file at all, and reads the moved passwords.
+func (m *modesRun) validateInTheModeHsmgateRows() {
+	t := m.t
 	t.Setenv("GODEPOT_SEAL_MODE", "hsmgate-rows")
 	t.Setenv("GODEPOT_SEAL_KEY_FILE", "")
-	if code, out, errs = runCmd("validate"); code != 0 || !strings.Contains(out, "seal: hsmgate-rows") {
+	code, out, errs := runCmd("validate")
+	if code != 0 || !strings.Contains(out, "seal: hsmgate-rows") {
 		t.Fatalf("validate in hsmgate-rows: %d %q %q", code, out, errs)
 	}
 	t.Logf("validate in hsmgate-rows:\n%s", out)
-	h, err := newHsmgate(hcfg)
+	h, err := newHsmgate(m.hcfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows := &seal.Store{DB: db, Hsm: h}
-	if read(rows, "upstream/hub") != "hub-password-hub" || read(rows, "ldap") != "directory-password" {
+	m.h = h
+	rows := &seal.Store{DB: m.db, Hsm: h}
+	if m.read(rows, "upstream/hub") != "hub-password-hub" || m.read(rows, "ldap") != "directory-password" {
 		t.Fatal("the passwords after the move")
 	}
-	if !hs.sawContext(seal.RowContext("upstream/hub")) {
+	if !m.hs.sawContext(seal.RowContext("upstream/hub")) {
 		t.Fatal("the context of a row was not sent")
 	}
+}
 
-	// the program in that mode: the API gives a password, and with hsmgate down it says 503 seal_unavailable
+// adminToken makes an administrator and a token of his, and gives the token.
+func (m *modesRun) adminToken() string {
+	t := m.t
 	admin := fmt.Sprintf("hsm-admin-%d", time.Now().UnixNano())
-	if code, _, errs = runCmd("new-account", admin, "-admin"); code != 0 {
+	if code, _, errs := runCmd("new-account", admin, "-admin"); code != 0 {
 		t.Fatalf("new-account: %d %q", code, errs)
 	}
-	code, out, errs = runCmd("new-token", admin, "-life", "1h", "-repositories", "*", "-actions", "admin")
+	code, out, errs := runCmd("new-token", admin, "-life", "1h", "-repositories", "*", "-actions", "admin")
 	tok := strings.TrimSpace(out)
 	if code != 0 || tok == "" {
 		t.Fatalf("new-token: %d %q", code, errs)
 	}
+	return tok
+}
+
+// startServing runs the program on the ports below 32768, waits until it is ready, and gives the function that stops it (it may be called twice).
+func (m *modesRun) startServing() (stop func()) {
+	t := m.t
 	cfg, err := loadConfig(os.Getenv)
 	if err != nil {
 		t.Fatal(err)
 	}
 	cfg.Port, cfg.MetricsPort = 18192, 18193 // below 32768
 	a := newApp(cfg, io.Discard, io.Discard)
-	sctx, stopServing := context.WithCancel(ctx)
+	sctx, stopServing := context.WithCancel(m.ctx)
 	done := make(chan error, 1)
 	go func() { done <- a.serve(sctx) }()
 	stopped := false
-	stop := func() {
+	stop = func() {
 		stopServing()
 		if !stopped {
 			ended(t, done)
 			stopped = true
 		}
 	}
-	defer stop()
 	for i := 0; ; i++ {
 		resp, err := http.Get("http://127.0.0.1:18192/readyz")
 		if err == nil {
 			_ = resp.Body.Close()
 			if resp.StatusCode == 200 {
-				break
+				return stop
 			}
 		}
 		if i == 300 {
+			stop()
 			t.Fatal("godepot did not become ready")
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	put := func(name, value string) (int, string) {
-		req, _ := http.NewRequest("PUT", "http://127.0.0.1:18192/api/v1/credentials/"+name, strings.NewReader(value))
-		req.Header.Set("Authorization", "Bearer "+tok)
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = resp.Body.Close() }() // read side: a failed close loses nothing
-		b, _ := io.ReadAll(resp.Body)
-		return resp.StatusCode, string(bytes.TrimSpace(b))
+}
+
+// putCredential gives a password through the API and says the status and the body.
+func (m *modesRun) putCredential(tok, name, value string) (int, string) {
+	req, _ := http.NewRequest("PUT", "http://127.0.0.1:18192/api/v1/credentials/"+name, strings.NewReader(value))
+	req.Header.Set("Authorization", "Bearer "+tok)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		m.t.Fatal(err)
 	}
-	if c, b := put("upstream/npm", "npm-token-token"); c != 204 {
+	defer func() { _ = resp.Body.Close() }() // read side: a failed close loses nothing
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(bytes.TrimSpace(b))
+}
+
+// serveInTheModeHsmgateRows runs the program in that mode: the API gives a password, and with hsmgate down it says 503 seal_unavailable.
+func (m *modesRun) serveInTheModeHsmgateRows() {
+	t := m.t
+	tok := m.adminToken()
+	stop := m.startServing()
+	defer stop()
+	if c, b := m.putCredential(tok, "upstream/npm", "npm-token-token"); c != 204 {
 		t.Fatalf("a password given with hsmgate up: %d %s", c, b)
 	}
-	fresh := &seal.Store{DB: db, Hsm: h}
-	if read(fresh, "upstream/npm") != "npm-token-token" {
+	fresh := &seal.Store{DB: m.db, Hsm: m.h}
+	if m.read(fresh, "upstream/npm") != "npm-token-token" {
 		t.Fatal("the password given with the API")
 	}
-	hs.setDown(true)
-	c, b := put("upstream/npm", "another-token-1")
+	m.hs.setDown(true)
+	c, b := m.putCredential(tok, "upstream/npm", "another-token-1")
 	if c != http.StatusServiceUnavailable || !strings.Contains(b, `"code":"seal_unavailable"`) {
 		t.Fatalf("a password given with hsmgate down: %d %s", c, b)
 	}
-	if read(fresh, "upstream/npm") != "npm-token-token" { // opened before: it stays in memory, and the refused change was not written
+	if m.read(fresh, "upstream/npm") != "npm-token-token" { // opened before: it stays in memory, and the refused change was not written
 		t.Fatal("the old password was lost or replaced")
 	}
-	hs.setDown(false)
+	m.hs.setDown(false)
 	stop()
+}
 
-	// and back to the key file: the same file, with no other key made
+// backToTheKeyFile moves the secrets back: the same file, with no other key made.
+func (m *modesRun) backToTheKeyFile() {
+	t := m.t
 	t.Setenv("GODEPOT_SEAL_MODE", "local")
-	t.Setenv("GODEPOT_SEAL_KEY_FILE", keyFile)
-	if code, out, errs = runCmd("reseal", "-to", "local"); code != 0 || !strings.Contains(out, "3 secrets are sealed with the key of "+keyFile) {
+	t.Setenv("GODEPOT_SEAL_KEY_FILE", m.keyFile)
+	code, out, errs := runCmd("reseal", "-to", "local")
+	if code != 0 || !strings.Contains(out, "3 secrets are sealed with the key of "+m.keyFile) {
 		t.Fatalf("reseal -to local: %d %q %q", code, out, errs)
 	}
 	t.Logf("reseal -to local:\n%s", out)
 	if code, out, errs = runCmd("validate"); code != 0 || !strings.Contains(out, "seal key: ok") {
 		t.Fatalf("validate after the way back: %d %q %q", code, out, errs)
 	}
-	back, _, err := seal.Open(ctx, db, keyFile, time.Now())
+	back, _, err := seal.Open(m.ctx, m.db, m.keyFile, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	again := &seal.Store{DB: db, Key: back}
-	if read(again, "upstream/hub") != "hub-password-hub" || read(again, "ldap") != "directory-password" || read(again, "upstream/npm") != "npm-token-token" {
+	again := &seal.Store{DB: m.db, Key: back}
+	if m.read(again, "upstream/hub") != "hub-password-hub" || m.read(again, "ldap") != "directory-password" || m.read(again, "upstream/npm") != "npm-token-token" {
 		t.Fatal("the passwords after the way back")
 	}
 }
