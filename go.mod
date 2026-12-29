@@ -8,7 +8,7 @@ require (
 	github.com/zystem/blobgate v0.19.4
 	github.com/zystem/hsmgate/client v0.1.1
 	go.yaml.in/yaml/v3 v3.0.6
-	golang.org/x/crypto v0.61.0
+	golang.org/x/crypto v0.62.0
 )
 
 require (
