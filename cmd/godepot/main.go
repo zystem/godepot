@@ -9,7 +9,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"log/slog"
@@ -84,82 +83,15 @@ func run(args []string, env func(string) string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	cmd, args := args[0], args[1:]
-	switch cmd {
-	case "version", "-version", "--version":
-		fprintln(stdout, "godepot", version)
-		return 0
-	case "help", "-h", "--help":
-		fprint(stdout, usage)
-		return 0
-	case "hash-password": // needs no setting and no database: it can be run anywhere
-		return hashPassword(args, stdin, stdout, stderr)
-	case "seal-blobgate-secret": // needs only the settings of hsmgate and the tenant: no database, no blobgate
-		return sealBlobgateSecret(args, env, stdin, stdout, stderr)
-	case "serve", "validate", "migrate", "check", "reconcile", "verify", "new-account", "new-token", "set-password", "reseal", "reset-seal-key":
-	default:
-		fprintf(stderr, "godepot: no command %q\n\n%s", cmd, usage)
-		return exitUsage
+	if code, done := plainCommand(cmd, args, env, stdout, stderr); done {
+		return code
 	}
-	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	fix := fs.Bool("fix", false, "reconcile: remove the keys that nothing names (without it nothing is removed)")
-	robot := fs.Bool("robot", false, "new-account: a robot (an account for a program), not a user")
-	admin := fs.Bool("admin", false, "new-account: an admin account (every action on every repository; its tokens still have their own scope)")
-	life := fs.Duration("life", 0, "new-token: how long the token lives, like 720h (required; at most the token_max_days of the server)")
-	repos := fs.String("repositories", "", "new-token: the repositories (or patterns) the token is for, separated by commas")
-	paths := fs.String("paths", "", "new-token: the paths (patterns) the token is for, separated by commas; none is every path")
-	acts := fs.String("actions", "", "new-token: what the token may do: read, write, delete, promote, admin, separated by commas")
-	note := fs.String("note", "", "new-token: a note for the list of tokens")
-	yes := fs.Bool("yes", false, "reset-seal-key: do it (without it nothing is removed)")
-	to := fs.String("to", "", "reseal: move the passwords to the mode hsmgate-rows or local, instead of to the key of another file")
-	dry := fs.Bool("dry-run", false, "reseal -to: open and seal every password to try it, and write nothing")
-	// flags may follow the name, as in `new-account ci-build -robot`
-	var rest []string
-	for {
-		if err := fs.Parse(args); err != nil {
-			return exitUsage
-		}
-		if fs.NArg() == 0 {
-			break
-		}
-		rest = append(rest, fs.Arg(0))
-		args = fs.Args()[1:]
+	f, code, ok := readFlags(cmd, args, stderr)
+	if !ok {
+		return code
 	}
-	if *fix && cmd != "reconcile" {
-		fprintln(stderr, "godepot: -fix is for reconcile")
-		return exitUsage
-	}
-	if *yes && cmd != "reset-seal-key" {
-		fprintln(stderr, "godepot: -yes is for reset-seal-key")
-		return exitUsage
-	}
-	if cmd == "reset-seal-key" && !*yes {
-		fprintln(stderr, "godepot reset-seal-key: this removes every password kept in the database (they must be given again); stop the replicas and say -yes to do it")
-		return exitUsage
-	}
-	if (*to != "" || *dry) && cmd != "reseal" {
-		fprintln(stderr, "godepot: -to and -dry-run are for reseal")
-		return exitUsage
-	}
-	if *dry && *to == "" {
-		fprintln(stderr, "godepot reseal: -dry-run goes with -to hsmgate-rows or -to local")
-		return exitUsage
-	}
-	if cmd == "reseal" && *to != "" && *to != seal.ModeRows && *to != seal.ModeLocal {
-		fprintf(stderr, "godepot reseal: -to is %s or %s\n", seal.ModeRows, seal.ModeLocal)
-		return exitUsage
-	}
-	if cmd == "reseal" && ((*to == "" && len(rest) != 1) || (*to != "" && len(rest) != 0)) {
-		fprintf(stderr, "godepot: reseal takes the path of the new key file, or -to hsmgate-rows|local and no path\n\n%s", usage)
-		return exitUsage
-	}
-	if cmd != "new-account" && cmd != "new-token" && cmd != "set-password" && cmd != "reseal" && len(rest) > 0 {
-		fprintf(stderr, "godepot: %s takes no arguments (it has %q)\n", cmd, rest[0])
-		return exitUsage
-	}
-	if (cmd == "new-account" || cmd == "new-token" || cmd == "set-password") && len(rest) != 1 {
-		fprintf(stderr, "godepot: %s takes the name of one account\n\n%s", cmd, usage)
-		return exitUsage
+	if code, ok := f.fits(cmd, stderr); !ok {
+		return code
 	}
 	cfg, err := loadConfig(env)
 	if err != nil {
@@ -168,79 +100,12 @@ func run(args []string, env func(string) string, stdout, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	a := newApp(cfg, stdout, stderr)
-	var rerr error
-	switch cmd {
-	case "validate":
-		rerr = a.validate(ctx)
-	case "migrate":
-		if rerr = a.start(ctx, false); rerr == nil {
-			fprintf(stdout, "the schema of the database is at version %d\n", meta.Version)
-		}
-	case "check":
-		if rerr = a.openTenantSecret(ctx, true); rerr == nil {
-			rerr = a.store.Check(ctx)
-		}
-		if rerr == nil {
-			fprintf(stdout, "ok: the store %q of tenant %q can be written, linked, read in ranges, listed and deleted\n", cfg.Store, cfg.Tenant)
-		}
-	case "reconcile":
-		if rerr = a.start(ctx, false); rerr == nil {
-			return a.reconcile(ctx, !*fix)
-		}
-	case "verify":
-		if rerr = a.start(ctx, false); rerr == nil {
-			return a.verify(ctx)
-		}
-	case "serve":
-		rerr = a.serve(ctx)
-	case "new-account":
-		if rerr = a.start(ctx, false); rerr == nil {
-			kind := "user"
-			if *robot {
-				kind = "robot"
-			}
-			if rerr = a.auth.CreateAccount(ctx, rest[0], kind, *admin); rerr == nil {
-				a.audit.Record(ctx, audit.Event{Actor: "cli", Action: "account.create", Result: audit.OK, Detail: rest[0] + " " + kind})
-				fprintf(stdout, "account %s (%s) made\n", rest[0], kind)
-			}
-		}
-	case "set-password":
-		// The password is read from the standard input, never from an argument (an argument is in the list of processes and in the history of a shell).
-		pw, perr := bufio.NewReader(stdin).ReadString('\n')
-		if perr != nil && pw == "" {
-			fprintln(stderr, "godepot set-password: the password is the first line of the standard input")
-			return exitUsage
-		}
-		pw = strings.TrimRight(pw, "\r\n")
-		if rerr = a.start(ctx, false); rerr == nil {
-			if rerr = a.auth.SetPassword(ctx, rest[0], pw); rerr == nil {
-				a.audit.Record(ctx, audit.Event{Actor: "cli", Action: "password.set", Result: audit.OK, Detail: rest[0]})
-				fprintf(stdout, "the password of %s is set\n", rest[0])
-			}
-		}
-	case "reseal":
-		if rerr = a.start(ctx, false); rerr == nil {
-			if *to != "" {
-				rerr = a.resealTo(ctx, *to, *dry)
-			} else {
-				rerr = a.reseal(ctx, rest[0])
-			}
-		}
-	case "reset-seal-key":
-		if rerr = a.start(ctx, false); rerr == nil {
-			rerr = a.resetSealKey(ctx)
-		}
-	case "new-token":
-		if rerr = a.start(ctx, false); rerr == nil {
-			rerr = a.newToken(ctx, rest[0], *life, splitList(*repos), splitList(*paths), splitList(*acts), *note)
-		}
-	}
-	if rerr != nil {
-		fprintf(stderr, "godepot %s: %v\n", cmd, rerr)
+	code, err = newApp(cfg, stdout, stderr).command(ctx, cmd, f)
+	if err != nil {
+		fprintf(stderr, "godepot %s: %v\n", cmd, err)
 		return exitFailed
 	}
-	return 0
+	return code
 }
 
 // hashPassword prints the hash of the password on the first line of the standard input, for the users file. The password is never an argument.
