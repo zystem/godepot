@@ -74,16 +74,36 @@ const mimeAbbrev = "application/vnd.npm.install-v1+json"
 const abbrevAccept = "application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8, */*"
 
 func TestNPMHosted(t *testing.T) {
-	r := newRig(t, repos(`{"name": "npm", "format": "npm", "kind": "hosted"}`))
-	t1 := tgz("@corp/lib", "1.0.0", nil)
-	t2 := tgz("@corp/lib", "1.1.0", map[string]string{"package/npm-shrinkwrap.json": "{}"})
-	r.expect(r.publish("npm", "@corp/lib", "1.0.0", "latest", t1, nil), 201)
-	r.expect(r.publish("npm", "@corp/lib", "1.1.0", "next", t2, nil), 201)
-	r.expect(r.publish("npm", "@corp/lib", "1.0.0", "latest", t1, nil), 200) // the same bytes again
+	n := &npmRun{t: t, r: newRig(t, repos(`{"name": "npm", "format": "npm", "kind": "hosted"}`))}
+	n.t1 = tgz("@corp/lib", "1.0.0", nil)
+	n.t2 = tgz("@corp/lib", "1.1.0", map[string]string{"package/npm-shrinkwrap.json": "{}"})
+	n.publish()
+	n.abbreviatedDocument()
+	n.fullDocumentAndTarballs()
+	n.distTags()
+	n.deprecate()
+	n.unpublish()
+}
+
+// npmRun is what the steps of TestNPMHosted share: the rig and the two tarballs.
+type npmRun struct {
+	t      *testing.T
+	r      *rig
+	t1, t2 []byte
+}
+
+func (n *npmRun) publish() {
+	r := n.r
+	r.expect(r.publish("npm", "@corp/lib", "1.0.0", "latest", n.t1, nil), 201)
+	r.expect(r.publish("npm", "@corp/lib", "1.1.0", "next", n.t2, nil), 201)
+	r.expect(r.publish("npm", "@corp/lib", "1.0.0", "latest", n.t1, nil), 200) // the same bytes again
 	// Other bytes under a version: refused.
 	r.expect(r.publish("npm", "@corp/lib", "1.0.0", "latest", tgz("@corp/lib", "1.0.0", map[string]string{"package/x": "y"}), nil), 409)
+}
 
-	// The abbreviated document, as npm asks for it; the scope is sent encoded or not.
+// abbreviatedDocument: the document as npm asks for it; the scope is sent encoded or not.
+func (n *npmRun) abbreviatedDocument() {
+	t, r := n.t, n.r
 	for _, path := range []string{"/repository/npm/@corp%2flib", "/repository/npm/@corp/lib"} {
 		a := r.expect(r.get(path, "Accept", abbrevAccept), 200)
 		if a.hd.Get("Content-Type") != mimeAbbrev {
@@ -103,7 +123,7 @@ func TestNPMHosted(t *testing.T) {
 			t.Fatalf("the abbreviated document: %s %v", a.body, err)
 		}
 		v := d.Versions["1.0.0"]
-		sh, ig := hashes(t1)
+		sh, ig := hashes(n.t1)
 		if !strings.HasSuffix(v.Dist.Tarball, "/repository/npm/@corp/lib/-/lib-1.0.0.tgz") || !strings.HasPrefix(v.Dist.Tarball, "http://") || v.Dist.Shasum != sh || v.Dist.Integrity != ig || v.Deps["left-pad"] != "^1.0.0" || v.Raw != "" {
 			t.Fatalf("a version: %+v", v)
 		}
@@ -111,7 +131,11 @@ func TestNPMHosted(t *testing.T) {
 			t.Fatal("the shrinkwrap of the tarball was not noted")
 		}
 	}
-	// The full document has the times and a revision; the ETag answers a repeat with 304.
+}
+
+// fullDocumentAndTarballs: the full document has the times and a revision; the ETag answers a repeat with 304; the tarball by the address in the document.
+func (n *npmRun) fullDocumentAndTarballs() {
+	t, r := n.t, n.r
 	full := r.expect(r.get("/repository/npm/@corp%2flib"), 200)
 	var fd struct {
 		ID   string            `json:"_id"`
@@ -122,15 +146,17 @@ func TestNPMHosted(t *testing.T) {
 		t.Fatalf("full: %s", full.body)
 	}
 	r.expect(r.get("/repository/npm/@corp%2flib", "If-None-Match", full.hd.Get("ETag")), 304)
-	// The tarball, by the address in the document.
-	if f := r.expect(r.get("/repository/npm/@corp/lib/-/lib-1.0.0.tgz"), 200); !bytes.Equal(f.body, t1) {
+	if f := r.expect(r.get("/repository/npm/@corp/lib/-/lib-1.0.0.tgz"), 200); !bytes.Equal(f.body, n.t1) {
 		t.Fatal("the tarball")
 	}
 	r.expect(r.get("/repository/npm/@corp/lib/-/lib-9.9.9.tgz"), 404)
 	r.expect(r.get("/repository/npm/@corp/lib/-/1.0.0.json"), 404) // what is kept of a version is not an address of a client
 	r.expect(r.get("/repository/npm/nothing"), 404)
+}
 
-	// dist-tags: add, move, remove.
+// distTags: add, move, remove.
+func (n *npmRun) distTags() {
+	t, r := n.t, n.r
 	r.expect(r.do("PUT", "/repository/npm/-/package/@corp%2flib/dist-dtags/beta", strings.NewReader(`"1.0.0"`)), 404)
 	r.expect(r.do("PUT", "/repository/npm/-/package/@corp%2flib/dist-tags/beta", strings.NewReader(`"1.0.0"`)), 200)
 	r.expect(r.do("PUT", "/repository/npm/-/package/@corp%2flib/dist-tags/latest", strings.NewReader(`"1.1.0"`)), 200)
@@ -141,36 +167,45 @@ func TestNPMHosted(t *testing.T) {
 	}
 	r.expect(r.do("DELETE", "/repository/npm/-/package/@corp%2flib/dist-tags/beta", nil), 200)
 	r.expect(r.do("DELETE", "/repository/npm/-/package/@corp%2flib/dist-tags/latest", nil), 400)
+}
 
-	// Deprecate: the packument is written back with a message on a version (npm deprecate), with the revision it was read at.
-	read := func() (map[string]any, string) {
-		var d map[string]any
-		_ = json.Unmarshal(r.get("/repository/npm/@corp%2flib?write=true").body, &d)
-		return d, d["_rev"].(string)
-	}
-	d, rv := read()
+// read gets the packument for a write, with the revision it was read at.
+func (n *npmRun) read() (map[string]any, string) {
+	var d map[string]any
+	_ = json.Unmarshal(n.r.get("/repository/npm/@corp%2flib?write=true").body, &d)
+	return d, d["_rev"].(string)
+}
+
+func (n *npmRun) put(path string, d map[string]any) reply {
+	b, _ := json.Marshal(d)
+	return n.r.do("PUT", path, bytes.NewReader(b), "Content-Type", "application/json")
+}
+
+// deprecate: the packument is written back with a message on a version (npm deprecate), with the revision it was read at.
+func (n *npmRun) deprecate() {
+	t, r := n.t, n.r
+	d, rv := n.read()
 	d["versions"].(map[string]any)["1.0.0"].(map[string]any)["deprecated"] = "use 1.1"
-	put := func(path string, d map[string]any) reply {
-		b, _ := json.Marshal(d)
-		return r.do("PUT", path, bytes.NewReader(b), "Content-Type", "application/json")
-	}
-	r.expect(put("/repository/npm/@corp%2flib", d), 200)
+	r.expect(n.put("/repository/npm/@corp%2flib", d), 200)
 	if a := r.get("/repository/npm/@corp%2flib", "Accept", abbrevAccept); !strings.Contains(string(a.body), `"deprecated":"use 1.1"`) {
 		t.Fatalf("deprecated: %s", a.body)
 	}
 	// The same document again carries a revision that is no longer the revision: refused.
 	d["_rev"] = rv
-	r.expect(put("/repository/npm/@corp%2flib", d), 409)
+	r.expect(n.put("/repository/npm/@corp%2flib", d), 409)
 	// A version with no tarball is refused.
-	d, _ = read()
+	d, _ = n.read()
 	d["versions"].(map[string]any)["2.0.0"] = map[string]any{"name": "@corp/lib", "version": "2.0.0"}
-	r.expect(put("/repository/npm/@corp%2flib", d), 400)
+	r.expect(n.put("/repository/npm/@corp%2flib", d), 400)
+}
 
-	// Unpublish a version as npm does: the packument without it to the revision, then the tarball.
-	d, rv = read()
+// unpublish a version as npm does: the packument without it to the revision, then the tarball; then the whole package.
+func (n *npmRun) unpublish() {
+	t, r := n.t, n.r
+	d, rv := n.read()
 	delete(d["versions"].(map[string]any), "1.0.0")
 	d["dist-tags"] = map[string]string{"latest": "1.1.0", "next": "1.1.0"}
-	r.expect(put("/repository/npm/@corp%2flib/-rev/"+rv, d), 200)
+	r.expect(n.put("/repository/npm/@corp%2flib/-rev/"+rv, d), 200)
 	r.expect(r.do("DELETE", "/repository/npm/@corp%2flib/-/lib-1.0.0.tgz/-rev/"+rv, nil), 200)
 	r.expect(r.get("/repository/npm/@corp/lib/-/lib-1.0.0.tgz"), 404)
 	if a := r.get("/repository/npm/@corp%2flib", "Accept", abbrevAccept); strings.Contains(string(a.body), `"1.0.0"`) {
@@ -178,7 +213,7 @@ func TestNPMHosted(t *testing.T) {
 	}
 	// The whole package, with a stale revision refused and then with the right one.
 	r.expect(r.do("DELETE", "/repository/npm/@corp%2flib/-rev/1-stale", nil), 409)
-	_, rv = read()
+	_, rv = n.read()
 	r.expect(r.do("DELETE", "/repository/npm/@corp%2flib/-rev/"+rv, nil), 200)
 	r.expect(r.get("/repository/npm/@corp%2flib"), 404)
 }
