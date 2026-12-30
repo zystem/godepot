@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -45,6 +46,15 @@ func TestPasswordHash(t *testing.T) {
 func TestLoginAndLock(t *testing.T) {
 	ctx := context.Background()
 	s, clock := store(t)
+	loginMakeAccounts(ctx, t, s)
+	loginPasswordsAreChecked(ctx, t, s)
+	loginTheLockGrows(ctx, t, s, clock)
+	loginNewPasswords(ctx, t, s)
+	loginDisabledAndCleared(ctx, t, s)
+}
+
+// loginMakeAccounts makes a user who is an admin, a user and a robot.
+func loginMakeAccounts(ctx context.Context, t *testing.T, s *auth.Store) {
 	for _, a := range []struct {
 		n, k string
 		adm  bool
@@ -53,6 +63,10 @@ func TestLoginAndLock(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+}
+
+// loginPasswordsAreChecked: who may have a password, what a login gives, and that every kind of failure is the same error for the caller.
+func loginPasswordsAreChecked(ctx context.Context, t *testing.T, s *auth.Store) {
 	if err := s.SetPassword(ctx, "alice", "alice has a password"); err != nil {
 		t.Fatal(err)
 	}
@@ -75,12 +89,15 @@ func TestLoginAndLock(t *testing.T) {
 			t.Fatalf("%s: %v", c.n, err)
 		}
 	}
-	// Five failures in a row lock the account; even the right password is then refused until the time is over, and the lock grows.
+}
+
+// loginTheLockGrows: five failures in a row lock the account; even the right password is then refused until the time is over, and the lock grows.
+func loginTheLockGrows(ctx context.Context, t *testing.T, s *auth.Store, clock *atomic.Int64) {
 	for i := 0; i < auth.LockAfter-1; i++ { // one failure is counted above for alice; four more make five
 		_, _ = s.Login(ctx, "alice", "wrong password here")
 	}
 	var locked *auth.LockedError
-	_, err = s.Login(ctx, "alice", "alice has a password")
+	_, err := s.Login(ctx, "alice", "alice has a password")
 	if !errors.As(err, &locked) || !errors.Is(err, auth.ErrLocked) {
 		t.Fatalf("locked: %v", err)
 	}
@@ -99,7 +116,10 @@ func TestLoginAndLock(t *testing.T) {
 	if _, err := s.Login(ctx, "alice", "alice has a password"); err != nil {
 		t.Fatalf("after the lock: %v", err)
 	}
-	// A new password lifts a lock at once (an admin who sets it has talked to the owner).
+}
+
+// loginNewPasswords: a new password lifts a lock at once (an admin who sets it has talked to the owner), and the old one stops at once (the memory of checked passwords does not outlive it).
+func loginNewPasswords(ctx context.Context, t *testing.T, s *auth.Store) {
 	for i := 0; i < auth.LockAfter; i++ {
 		_, _ = s.Login(ctx, "alice", "wrong password here")
 	}
@@ -109,7 +129,7 @@ func TestLoginAndLock(t *testing.T) {
 	if _, err := s.Login(ctx, "alice", "alice has a password"); err != nil {
 		t.Fatalf("a new password should lift the lock: %v", err)
 	}
-	// A success resets the count; a new password resets it too, and the old one stops at once (the memory of checked passwords does not outlive it).
+	// A success resets the count; a new password resets it too.
 	if err := s.SetPassword(ctx, "alice", "alice has another one"); err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +139,10 @@ func TestLoginAndLock(t *testing.T) {
 	if _, err := s.Login(ctx, "alice", "alice has another one"); err != nil {
 		t.Fatal(err)
 	}
-	// A disabled account does not log in, whatever it was before.
+}
+
+// loginDisabledAndCleared: a disabled account does not log in, whatever it was before, and a cleared password is no password.
+func loginDisabledAndCleared(ctx context.Context, t *testing.T, s *auth.Store) {
 	if err := s.SetDisabled(ctx, "alice", true); err != nil {
 		t.Fatal(err)
 	}
