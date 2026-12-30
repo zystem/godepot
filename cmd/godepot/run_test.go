@@ -61,6 +61,17 @@ func TestCommandsAgainstTheStand(t *testing.T) {
 	}
 	rqtest.URL(t)
 	keyFile := newSealKey(t)
+	standKeyFileIsRequired(t, keyFile)
+	standCommandsOfTheStore(t)
+	standSealKey(t, keyFile)
+	t.Setenv("GODEPOT_BLOBGATE_STORE", "no-such-store")
+	if code, _, errs := runCmd("check"); code != exitFailed || errs == "" {
+		t.Fatalf("a store that is not there: %d %q", code, errs)
+	}
+}
+
+// standKeyFileIsRequired: validate and serve want the key file named; named, it is used from here on.
+func standKeyFileIsRequired(t *testing.T, keyFile string) {
 	t.Setenv("GODEPOT_SEAL_KEY_FILE", "")
 	if code, _, errs := runCmd("validate"); code != exitFailed || !strings.Contains(errs, "GODEPOT_SEAL_KEY_FILE is required") {
 		t.Fatalf("validate with no key file named: %d %q", code, errs)
@@ -69,6 +80,10 @@ func TestCommandsAgainstTheStand(t *testing.T) {
 		t.Fatalf("serve with no key file named: %d %q", code, errs)
 	}
 	t.Setenv("GODEPOT_SEAL_KEY_FILE", keyFile)
+}
+
+// standCommandsOfTheStore runs validate, migrate, check and reconcile.
+func standCommandsOfTheStore(t *testing.T) {
 	if code, out, errs := runCmd("validate"); code != 0 || !strings.HasPrefix(out, "settings: ok\ndatabase: ok\nsettings of the database: ") || !strings.HasSuffix(out, "seal key: not made yet (serve makes it)\nstore: ok\n") {
 		t.Fatalf("validate: %d %q %q", code, out, errs)
 	}
@@ -84,7 +99,10 @@ func TestCommandsAgainstTheStand(t *testing.T) {
 	if code, out, _ := runCmd("reconcile", "-fix"); code != 0 || strings.Contains(out, "dry") {
 		t.Fatalf("reconcile -fix: %d %q", code, out)
 	}
-	// the seal key: made for the database as serve would, moved to another file, reset
+}
+
+// standSealKey: the seal key made for the database as serve would, moved to another file, reset.
+func standSealKey(t *testing.T, keyFile string) {
 	if _, _, err := seal.Open(context.Background(), meta.NewRqlite(os.Getenv("GODEPOT_RQLITE_URL")), keyFile, time.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -98,6 +116,11 @@ func TestCommandsAgainstTheStand(t *testing.T) {
 	if code, _, errs := runCmd("validate"); code != exitFailed || !strings.Contains(errs, "holds another key") {
 		t.Fatalf("validate with the old key: %d %q", code, errs)
 	}
+	standResetSealKey(t)
+}
+
+// standResetSealKey: the reset is refused without -yes, and with it the database has a key that fits.
+func standResetSealKey(t *testing.T) {
 	if code, _, errs := runCmd("reset-seal-key"); code != exitUsage || !strings.Contains(errs, "say -yes") {
 		t.Fatalf("reset-seal-key without -yes: %d %q", code, errs)
 	}
@@ -109,10 +132,6 @@ func TestCommandsAgainstTheStand(t *testing.T) {
 	}
 	if code, out, _ := runCmd("validate"); code != 0 || !strings.Contains(out, "seal key: ok") {
 		t.Fatalf("validate after the reset: %d %q", code, out)
-	}
-	t.Setenv("GODEPOT_BLOBGATE_STORE", "no-such-store")
-	if code, _, errs := runCmd("check"); code != exitFailed || errs == "" {
-		t.Fatalf("a store that is not there: %d %q", code, errs)
 	}
 }
 
