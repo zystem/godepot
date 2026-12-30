@@ -153,12 +153,32 @@ func jsonOf(t *testing.T, b []byte, v any) {
 func sum(s string) string { return blob.SumHex([]byte(s)) }
 
 func TestRawEndToEnd(t *testing.T) {
-	r := newRig(t)
-	ci := r.token("ci-build", 10*time.Hour, auth.Grant{Repositories: []string{"*"}, Actions: []string{auth.Read, auth.Write, auth.Delete}})
-	body := "0123456789abcdef"
+	e := &rawE2E{t: t, r: newRig(t), body: "0123456789abcdef"}
+	e.ci = e.r.token("ci-build", 10*time.Hour, auth.Grant{Repositories: []string{"*"}, Actions: []string{auth.Read, auth.Write, auth.Delete}})
+	e.writeAndRead()
+	e.rangesAndConditional()
+	e.sameBytesAgain()
+	e.wrongDigest()
+	e.overwritingRepository()
+	e.listing()
+	e.deleteAndCollect()
+	e.auditLines()
+}
 
-	// write, read back
-	h, b := r.want(201, "PUT", "/repository/files/releases/1.0/app.tgz", ci, body, "Content-Type", "application/gzip", "X-Godepot-Property-Build", "42", "X-Godepot-Property-Arch", "arm64")
+// rawE2E is what the steps of TestRawEndToEnd share: the rig, the token of the build and the body of the first file.
+type rawE2E struct {
+	t    *testing.T
+	r    *rig
+	ci   string
+	body string
+}
+
+const e2eFile = "/repository/files/releases/1.0/app.tgz"
+
+// writeAndRead: write a file with its properties, read it back, and see that it is served as a download.
+func (e *rawE2E) writeAndRead() {
+	t, r, ci, body := e.t, e.r, e.ci, e.body
+	h, b := r.want(201, "PUT", e2eFile, ci, body, "Content-Type", "application/gzip", "X-Godepot-Property-Build", "42", "X-Godepot-Property-Arch", "arm64")
 	if h.Get("X-Checksum-Sha256") != sum(body) {
 		t.Fatalf("the digest in the answer: %v", h)
 	}
@@ -170,7 +190,7 @@ func TestRawEndToEnd(t *testing.T) {
 	if put.Path != "releases/1.0/app.tgz" || put.Size != int64(len(body)) {
 		t.Fatalf("%+v", put)
 	}
-	h, b = r.want(200, "GET", "/repository/files/releases/1.0/app.tgz", ci, "")
+	h, b = r.want(200, "GET", e2eFile, ci, "")
 	if string(b) != body || h.Get("Content-Type") != "application/gzip" || h.Get("ETag") != `"`+sum(body)+`"` {
 		t.Fatalf("read: %q %v", b, h)
 	}
@@ -180,9 +200,12 @@ func TestRawEndToEnd(t *testing.T) {
 	if h.Get("X-Godepot-Property-Build") != "42" {
 		t.Fatalf("properties: %v", h)
 	}
+}
 
-	// HEAD, ranges, a conditional read
-	h, b = r.want(200, "HEAD", "/repository/files/releases/1.0/app.tgz", ci, "")
+// rangesAndConditional: HEAD, ranges, a conditional read.
+func (e *rawE2E) rangesAndConditional() {
+	t, r, ci := e.t, e.r, e.ci
+	h, b := r.want(200, "HEAD", e2eFile, ci, "")
 	if len(b) != 0 || h.Get("Content-Length") != "16" {
 		t.Fatalf("head: %v %q", h, b)
 	}
@@ -193,83 +216,99 @@ func TestRawEndToEnd(t *testing.T) {
 		{"bytes=0-0", "0", "bytes 0-0/16"},
 		{"bytes=4-999", "456789abcdef", "bytes 4-15/16"},
 	} {
-		h, b = r.want(206, "GET", "/repository/files/releases/1.0/app.tgz", ci, "", "Range", c.rng)
+		h, b = r.want(206, "GET", e2eFile, ci, "", "Range", c.rng)
 		if string(b) != c.want || h.Get("Content-Range") != c.cr {
 			t.Errorf("%s: %q %q", c.rng, b, h.Get("Content-Range"))
 		}
 	}
-	r.want(416, "GET", "/repository/files/releases/1.0/app.tgz", ci, "", "Range", "bytes=16-")
-	h, _ = r.want(200, "GET", "/repository/files/releases/1.0/app.tgz", ci, "", "Range", "bytes=0-1,4-5") // several ranges: the whole
+	r.want(416, "GET", e2eFile, ci, "", "Range", "bytes=16-")
+	h, _ = r.want(200, "GET", e2eFile, ci, "", "Range", "bytes=0-1,4-5") // several ranges: the whole
 	if h.Get("Content-Length") != "16" {
 		t.Fatalf("%v", h)
 	}
-	r.want(304, "GET", "/repository/files/releases/1.0/app.tgz", ci, "", "If-None-Match", `"`+sum(body)+`"`)
+	r.want(304, "GET", e2eFile, ci, "", "If-None-Match", `"`+sum(e.body)+`"`)
+}
 
-	// the same bytes again are fine; other bytes are not (R4)
-	r.want(200, "PUT", "/repository/files/releases/1.0/app.tgz", ci, body)
-	_, b = r.want(409, "PUT", "/repository/files/releases/1.0/app.tgz", ci, "other bytes")
+// sameBytesAgain: the same bytes again are fine; other bytes are not (R4).
+func (e *rawE2E) sameBytesAgain() {
+	t, r, ci, body := e.t, e.r, e.ci, e.body
+	r.want(200, "PUT", e2eFile, ci, body)
+	_, b := r.want(409, "PUT", e2eFile, ci, "other bytes")
 	if !strings.Contains(string(b), sum(body)) {
 		t.Fatalf("the refusal names what is there: %s", b)
 	}
-	r.want(409, "PUT", "/repository/files/releases/1.0/app.tgz", ci, "x", "X-Checksum-Sha256", sum("x")) // refused before the body is read
-	_, b = r.want(200, "GET", "/repository/files/releases/1.0/app.tgz", ci, "")
+	r.want(409, "PUT", e2eFile, ci, "x", "X-Checksum-Sha256", sum("x")) // refused before the body is read
+	_, b = r.want(200, "GET", e2eFile, ci, "")
 	if string(b) != body {
 		t.Fatalf("an immutable file changed: %q", b)
 	}
+}
 
-	// a wrong digest named by the client
+// wrongDigest: a wrong digest named by the client.
+func (e *rawE2E) wrongDigest() {
+	r, ci := e.r, e.ci
 	r.want(400, "PUT", "/repository/files/releases/1.0/new", ci, "abc", "X-Checksum-Sha256", sum("not abc"))
 	r.want(400, "PUT", "/repository/files/releases/1.0/new", ci, "abc", "X-Checksum-Sha256", "zz")
 	r.want(404, "GET", "/repository/files/releases/1.0/new", ci, "")
 	r.want(201, "PUT", "/repository/files/releases/1.0/new", ci, "abc", "X-Checksum-Sha256", strings.ToUpper(sum("abc")))
+}
 
-	// a repository that overwrites some paths
-	admin := r.admin
+// overwritingRepository: a repository that overwrites some paths.
+func (e *rawE2E) overwritingRepository() {
+	r, admin := e.r, e.r.admin
 	r.want(201, "PUT", "/repository/files/latest/info", admin, "one")
 	r.want(200, "PUT", "/repository/files/latest/info", admin, "two", "X-Godepot-Property-Note", "second")
-	_, b = r.want(200, "GET", "/repository/files/latest/info", admin, "")
+	_, b := r.want(200, "GET", "/repository/files/latest/info", admin, "")
 	if string(b) != "two" {
-		t.Fatalf("overwrite: %q", b)
+		e.t.Fatalf("overwrite: %q", b)
 	}
+}
 
-	// listing, with a page and a property
-	_, b = r.want(200, "GET", "/repository/files/releases/", ci, "")
-	var list struct {
-		Items []struct {
-			Path       string
-			Size       int64
-			SHA256     string
-			Properties map[string]string
-		}
-		Next string
+// rawListing is a page of a listing.
+type rawListing struct {
+	Items []struct {
+		Path       string
+		Size       int64
+		SHA256     string
+		Properties map[string]string
 	}
-	list.Items, list.Next = nil, ""
-	jsonOf(t, b, &list)
-	if len(list.Items) != 2 || list.Items[0].Path != "releases/1.0/app.tgz" || list.Items[1].Path != "releases/1.0/new" || list.Items[0].Properties["arch"] != "arm64" {
-		t.Fatalf("%+v", list)
+	Next string
+}
+
+// list asks for a listing and reads the page.
+func (e *rawE2E) list(path string) rawListing {
+	_, b := e.r.want(200, "GET", path, e.ci, "")
+	var l rawListing
+	jsonOf(e.t, b, &l)
+	return l
+}
+
+// listing: with a page and a property.
+func (e *rawE2E) listing() {
+	t, r, ci := e.t, e.r, e.ci
+	l := e.list("/repository/files/releases/")
+	if len(l.Items) != 2 || l.Items[0].Path != "releases/1.0/app.tgz" || l.Items[1].Path != "releases/1.0/new" || l.Items[0].Properties["arch"] != "arm64" {
+		t.Fatalf("%+v", l)
 	}
-	_, b = r.want(200, "GET", "/repository/files/releases/?limit=1", ci, "")
-	list.Items, list.Next = nil, ""
-	jsonOf(t, b, &list)
-	if len(list.Items) != 1 || list.Next != "releases/1.0/app.tgz" {
-		t.Fatalf("a page: %+v", list)
+	l = e.list("/repository/files/releases/?limit=1")
+	if len(l.Items) != 1 || l.Next != "releases/1.0/app.tgz" {
+		t.Fatalf("a page: %+v", l)
 	}
-	_, b = r.want(200, "GET", "/repository/files/releases/?after="+list.Next, ci, "")
-	list.Items, list.Next = nil, ""
-	jsonOf(t, b, &list)
-	if len(list.Items) != 1 || list.Items[0].Path != "releases/1.0/new" || list.Next != "" {
-		t.Fatalf("the next page: %+v", list)
+	l = e.list("/repository/files/releases/?after=" + l.Next)
+	if len(l.Items) != 1 || l.Items[0].Path != "releases/1.0/new" || l.Next != "" {
+		t.Fatalf("the next page: %+v", l)
 	}
-	_, b = r.want(200, "GET", "/repository/files/releases/?property=build:42", ci, "")
-	list.Items, list.Next = nil, ""
-	jsonOf(t, b, &list)
-	if len(list.Items) != 1 || list.Items[0].Path != "releases/1.0/app.tgz" {
-		t.Fatalf("by property: %+v", list)
+	l = e.list("/repository/files/releases/?property=build:42")
+	if len(l.Items) != 1 || l.Items[0].Path != "releases/1.0/app.tgz" {
+		t.Fatalf("by property: %+v", l)
 	}
 	r.want(400, "GET", "/repository/files/releases/?limit=0", ci, "")
 	r.want(400, "GET", "/repository/files/releases/?property=nocolon", ci, "")
+}
 
-	// a delete; the blob is not unreferenced for good until the grace time is over
+// deleteAndCollect: a delete; the blob is not unreferenced for good until the grace time is over.
+func (e *rawE2E) deleteAndCollect() {
+	t, r, ci := e.t, e.r, e.ci
 	r.want(204, "DELETE", "/repository/files/releases/1.0/new", ci, "")
 	r.want(404, "DELETE", "/repository/files/releases/1.0/new", ci, "")
 	r.want(404, "GET", "/repository/files/releases/1.0/new", ci, "")
@@ -281,16 +320,19 @@ func TestRawEndToEnd(t *testing.T) {
 	if after := r.store.Keys(); after >= before {
 		t.Fatalf("the bytes of a deleted file are kept for ever: %d keys before, %d after", before, after)
 	}
-	r.want(200, "GET", "/repository/files/releases/1.0/app.tgz", ci, "") // what is still named is still there
+	r.want(200, "GET", e2eFile, ci, "") // what is still named is still there
+}
 
-	// every change has its line in the audit log
+// auditLines: every change has its line in the audit log.
+func (e *rawE2E) auditLines() {
+	r := e.r
 	puts := r.auditRows("put")
 	dels := r.auditRows("delete")
 	if len(puts) < 6 || len(dels) != 1 || dels[0].Actor != "ci-build" || dels[0].Path != "releases/1.0/new" || dels[0].Result != audit.OK {
-		t.Fatalf("audit: %d puts, deletes %+v", len(puts), dels)
+		e.t.Fatalf("audit: %d puts, deletes %+v", len(puts), dels)
 	}
 	if !strings.Contains(r.log.String(), `"action":"delete"`) {
-		t.Fatal("the audit line is not in the log")
+		e.t.Fatal("the audit line is not in the log")
 	}
 }
 
