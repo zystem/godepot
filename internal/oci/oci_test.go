@@ -524,7 +524,33 @@ func TestDownloadLimit(t *testing.T) {
 
 // Writers of the same blob and the same tag at once all succeed and leave one row and one reference; parts sent at once are told apart; two ends of one upload make one blob.
 func TestRaces(t *testing.T) {
-	r := newRig(t)
+	c := &raceRun{t: t, r: newRig(t)}
+	c.writersOfOneBlobAndTag()
+	c.partsAtOnce()
+	c.aWrongDigestIsRefused()
+	c.twoEndsOfOneUpload()
+}
+
+// raceRun is what the steps of TestRaces share: the rig, the upload that the parts go to, and the bytes that were taken.
+type raceRun struct {
+	t       *testing.T
+	r       *rig
+	loc     string
+	payload map[string]string
+	whole   string
+}
+
+func (c *raceRun) one(sql string, args ...any) int64 {
+	c.t.Helper()
+	rows, err := c.r.db.Query(context.Background(), meta.S(sql, args...))
+	if err != nil || len(rows) != 1 {
+		c.t.Fatalf("%s: %v %v", sql, rows, err)
+	}
+	return meta.Int(rows[0][0])
+}
+
+func (c *raceRun) writersOfOneBlobAndTag() {
+	t, r := c.t, c.r
 	layer := []byte("the layer that everybody pushes")
 	d := sum(layer)
 	cfg := r.pushBlob("img/app", []byte("{}"))
@@ -542,33 +568,29 @@ func TestRaces(t *testing.T) {
 	}
 	wg.Wait()
 	close(codes)
-	for c := range codes {
-		if c != 201 {
-			t.Fatalf("a writer got %d", c)
+	for code := range codes {
+		if code != 201 {
+			t.Fatalf("a writer got %d", code)
 		}
 	}
-	ctx := context.Background()
-	one := func(sql string, args ...any) int64 {
-		rows, err := r.db.Query(ctx, meta.S(sql, args...))
-		if err != nil || len(rows) != 1 {
-			t.Fatalf("%s: %v %v", sql, rows, err)
-		}
-		return meta.Int(rows[0][0])
-	}
-	if n := one(`SELECT COUNT(*) FROM oci_blobs WHERE digest = ?`, d[7:]); n != 1 {
+	if n := c.one(`SELECT COUNT(*) FROM oci_blobs WHERE digest = ?`, d[7:]); n != 1 {
 		t.Fatalf("%d rows for one blob", n)
 	}
-	if n := one(`SELECT COUNT(*) FROM refs WHERE digest = ?`, d[7:]); n != 1 {
+	if n := c.one(`SELECT COUNT(*) FROM refs WHERE digest = ?`, d[7:]); n != 1 {
 		t.Fatalf("%d references to the layer, want 1 (the name's)", n)
 	}
-	if n := one(`SELECT COUNT(*) FROM oci_manifests`); n != 1 {
+	if n := c.one(`SELECT COUNT(*) FROM oci_manifests`); n != 1 {
 		t.Fatalf("%d manifests", n)
 	}
+}
 
-	// Parts at once: each is taken or told to look again; the size is that of the parts taken.
+// partsAtOnce: each is taken or told to look again; the size is that of the parts taken.
+func (c *raceRun) partsAtOnce() {
+	t, r := c.t, c.r
 	a := want(t, r.do("POST", "/v2/img/app/blobs/uploads/", r.admin, nil), 202)
-	loc := a.hd.Get("Location")
-	payload := map[string]string{}
+	c.loc = a.hd.Get("Location")
+	c.payload = map[string]string{}
+	var wg sync.WaitGroup
 	var mu sync.Mutex
 	var ok atomic.Int64
 	for i := 0; i < 8; i++ {
@@ -576,15 +598,15 @@ func TestRaces(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			switch c := r.do("PATCH", loc, r.admin, strings.NewReader(p)).code; c {
+			switch code := r.do("PATCH", c.loc, r.admin, strings.NewReader(p)).code; code {
 			case 202:
 				ok.Add(1)
 				mu.Lock()
-				payload[sum([]byte(p))[7:]] = p
+				c.payload[sum([]byte(p))[7:]] = p
 				mu.Unlock()
 			case 416:
 			default:
-				t.Errorf("PATCH answered %d", c)
+				t.Errorf("PATCH answered %d", code)
 			}
 		}()
 	}
@@ -592,39 +614,50 @@ func TestRaces(t *testing.T) {
 	if ok.Load() == 0 {
 		t.Fatal("no part was taken")
 	}
-	st := want(t, r.do("GET", loc, r.admin, nil), 204)
+	st := want(t, r.do("GET", c.loc, r.admin, nil), 204)
 	if st.hd.Get("Range") != fmt.Sprintf("0-%d", ok.Load()*12-1) {
 		t.Fatalf("the upload has %s after %d parts of 12 bytes", st.hd.Get("Range"), ok.Load())
 	}
-	rows, err := r.db.Query(ctx, meta.S(`SELECT digest FROM oci_parts ORDER BY n`))
+	rows, err := r.db.Query(context.Background(), meta.S(`SELECT digest FROM oci_parts ORDER BY n`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var whole string
 	for _, row := range rows {
-		whole += payload[meta.Str(row[0])]
+		c.whole += c.payload[meta.Str(row[0])]
 	}
-	// A digest that is not the bytes: refused, and the upload stays.
-	b := want(t, r.do("PUT", loc+"?digest="+sum([]byte("not these")), r.admin, nil), 400)
+}
+
+// aWrongDigestIsRefused: a digest that is not the bytes: refused, and the upload stays.
+func (c *raceRun) aWrongDigestIsRefused() {
+	t, r := c.t, c.r
+	b := want(t, r.do("PUT", c.loc+"?digest="+sum([]byte("not these")), r.admin, nil), 400)
 	if errCode(t, b) != "DIGEST_INVALID" {
 		t.Fatal(string(b.body))
 	}
-	want(t, r.do("GET", loc, r.admin, nil), 204)
-	// Two ends of one upload at once make one blob; the other is told the upload is gone, or ends it as well.
+	want(t, r.do("GET", c.loc, r.admin, nil), 204)
+}
+
+// twoEndsOfOneUpload at once make one blob; the other is told the upload is gone, or ends it as well.
+func (c *raceRun) twoEndsOfOneUpload() {
+	t, r := c.t, c.r
+	var wg sync.WaitGroup
 	var ends [2]int
 	for i := range ends {
 		wg.Add(1)
-		go func() { defer wg.Done(); ends[i] = r.do("PUT", loc+"?digest="+sum([]byte(whole)), r.admin, nil).code }()
+		go func() {
+			defer wg.Done()
+			ends[i] = r.do("PUT", c.loc+"?digest="+sum([]byte(c.whole)), r.admin, nil).code
+		}()
 	}
 	wg.Wait()
 	if (ends[0] != 201 && ends[1] != 201) || ends[0] != 201 && ends[0] != 404 || ends[1] != 201 && ends[1] != 404 {
 		t.Fatalf("two ends of one upload: %v", ends)
 	}
-	got := want(t, r.do("GET", "/v2/img/app/blobs/"+sum([]byte(whole)), r.admin, nil), 200)
-	if string(got.body) != whole {
-		t.Fatalf("the blob is %q, want %q", got.body, whole)
+	got := want(t, r.do("GET", "/v2/img/app/blobs/"+sum([]byte(c.whole)), r.admin, nil), 200)
+	if string(got.body) != c.whole {
+		t.Fatalf("the blob is %q, want %q", got.body, c.whole)
 	}
-	if n := one(`SELECT COUNT(*) FROM oci_uploads`); n != 0 {
+	if n := c.one(`SELECT COUNT(*) FROM oci_uploads`); n != 0 {
 		t.Fatalf("%d uploads left", n)
 	}
 }
