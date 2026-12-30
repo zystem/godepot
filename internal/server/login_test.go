@@ -37,13 +37,27 @@ func (r *rig) basic(method, path, user, pass string, body string) (int, http.Hea
 
 func TestPasswords(t *testing.T) {
 	r := newRig(t)
-	ctx := t.Context()
-	// An admin sets the password of a user; a robot has none.
+	passwordsAreSet(r)
+	passwordsInBasicAuth(r)
+	tok := passwordsNeverGiveAdmin(r)
+	passwordsForATokenByLogin(r)
+	passwordsLockAccounts(r, tok)
+	passwordsChangeAndClear(r)
+	passwordsFloodFromOneAddress(r)
+	passwordsAreNotInTheLogs(r)
+}
+
+// passwordsAreSet: an admin sets the password of a user; a robot has none.
+func passwordsAreSet(r *rig) {
 	r.want(204, "PUT", "/api/v1/accounts/reader/password", r.admin, `{"password": "reader has a password"}`)
 	r.want(400, "PUT", "/api/v1/accounts/ci-build/password", r.admin, `{"password": "a robot has none ok"}`)
 	r.want(400, "PUT", "/api/v1/accounts/reader/password", r.admin, `{"password": "short"}`)
 	r.want(403, "PUT", "/api/v1/accounts/reader/password", r.token("reader", time.Hour, auth.Grant{Repositories: []string{"*"}, Actions: []string{auth.Read}}), `{"password": "reader sets it for self"}`)
-	// The password is the password of basic authentication: the data actions of the account, not the admin API.
+}
+
+// passwordsInBasicAuth: the password is the password of basic authentication: the data actions of the account, not the admin API.
+func passwordsInBasicAuth(r *rig) {
+	t := r.t
 	r.want(201, "PUT", "/repository/files/p/a.txt", r.admin, "x")
 	if code, _, b := r.basic("GET", "/repository/files/p/a.txt", "reader", "reader has a password", ""); code != 200 || string(b) != "x" {
 		t.Fatalf("a password in basic authentication: %d %s", code, b)
@@ -56,7 +70,13 @@ func TestPasswords(t *testing.T) {
 	if code, _, _ := r.basic("GET", "/api/v1/accounts", root, "root has a password!", ""); code != 403 {
 		t.Fatalf("an admin account's password does not open the admin API: %d", code)
 	}
-	// Nor does a login: the action admin is not given for a password, to an admin account or to anyone.
+}
+
+// passwordsNeverGiveAdmin: a login does not give the action admin, to an admin account or to anyone; a wrong password is 401 with the same words whoever is asked about; a token in the
+// password place still works with any name. It gives a token of the reader.
+func passwordsNeverGiveAdmin(r *rig) string {
+	t := r.t
+	root := "root"
 	for _, who := range [][2]string{{root, "root has a password!"}, {"reader", "reader has a password"}} {
 		for _, actions := range []string{`["admin"]`, `["read","admin"]`} {
 			_, b := r.want(400, "POST", "/api/v1/login", "", fmt.Sprintf(`{"account": %q, "password": %q, "repositories": ["*"], "actions": %s}`, who[0], who[1], actions))
@@ -65,7 +85,6 @@ func TestPasswords(t *testing.T) {
 			}
 		}
 	}
-	// A wrong password is 401, with the same words whoever is asked about; a token in the password place still works with any name.
 	for _, c := range [][2]string{{"reader", "not the password at all"}, {"nobody", "not the password at all"}} {
 		if code, h, b := r.basic("GET", "/repository/files/p/a.txt", c[0], c[1], ""); code != 401 || h.Get("WWW-Authenticate") == "" || strings.Contains(string(b), c[0]) {
 			t.Fatalf("%v: %d %s", c, code, b)
@@ -75,8 +94,12 @@ func TestPasswords(t *testing.T) {
 	if code, _, _ := r.basic("GET", "/repository/files/p/a.txt", "whatever", tok, ""); code != 200 {
 		t.Fatalf("a token as the password: %d", code)
 	}
+	return tok
+}
 
-	// login: the password for a token, which can be narrowed and always ends.
+// passwordsForATokenByLogin: login gives a token for the password, which can be narrowed and always ends.
+func passwordsForATokenByLogin(r *rig) {
+	t := r.t
 	_, b := r.want(201, "POST", "/api/v1/login", "", `{"account": "reader", "password": "reader has a password", "actions": ["read"], "repositories": ["files"], "life_seconds": 600}`)
 	var lg struct {
 		Token     string
@@ -96,7 +119,11 @@ func TestPasswords(t *testing.T) {
 	r.want(401, "POST", "/api/v1/login", "", `{"account": "reader", "password": "wrong password here"}`)
 	r.want(400, "POST", "/api/v1/login", "", `{"account": "reader", "password": "reader has a password", "life_seconds": 99999999}`)
 	r.want(405, "GET", "/api/v1/login", "", "")
-	// Five wrong passwords lock the account: 429 with Retry-After, also for the right password, and for the same account over basic authentication.
+}
+
+// passwordsLockAccounts: five wrong passwords lock the account: 429 with Retry-After, also for the right password, and for the same account over basic authentication; a token is not touched.
+func passwordsLockAccounts(r *rig, tok string) {
+	t := r.t
 	for i := 0; i < auth.LockAfter; i++ {
 		r.want(401, "POST", "/api/v1/login", "", `{"account": "reader", "password": "wrong password here"}`)
 	}
@@ -109,23 +136,32 @@ func TestPasswords(t *testing.T) {
 	}
 	// A token of the account is not touched by the lock of its password.
 	r.want(200, "GET", "/repository/files/p/a.txt", tok, "")
-	// A user changes their own password with the old one, no token.
+}
+
+// passwordsChangeAndClear: a user changes their own password with the old one, no token; an admin clears it.
+func passwordsChangeAndClear(r *rig) {
 	r.clock.Add(int64(auth.LockFor/time.Second) + 1)
 	r.want(204, "POST", "/api/v1/password", "", `{"account": "reader", "password": "reader has a password", "new_password": "reader has a new one"}`)
 	r.want(400, "POST", "/api/v1/password", "", `{"account": "reader", "password": "reader has a new one", "new_password": "short"}`)
 	r.want(401, "POST", "/api/v1/password", "", `{"account": "reader", "password": "reader has a password", "new_password": "never gets set ok"}`)
 	r.want(201, "POST", "/api/v1/login", "", `{"account": "reader", "password": "reader has a new one"}`)
-	// An admin clears it.
 	r.want(204, "DELETE", "/api/v1/accounts/reader/password", r.admin, "")
 	r.want(401, "POST", "/api/v1/login", "", `{"account": "reader", "password": "reader has a new one"}`)
-	// A flood of wrong passwords for many accounts from one address is turned away before the hash is spent.
+}
+
+// passwordsFloodFromOneAddress: a flood of wrong passwords for many accounts from one address is turned away before the hash is spent.
+func passwordsFloodFromOneAddress(r *rig) {
 	for i := 0; i < 40; i++ {
 		r.basic("GET", "/repository/files/p/a.txt", "nobody"+itoaT(i), "not the password at all", "")
 	}
 	if code, h, _ := r.basic("GET", "/repository/files/p/a.txt", "nobody-else", "not the password at all", ""); code != 429 || h.Get("Retry-After") == "" {
-		t.Fatalf("the address was not turned away: %d", code)
+		r.t.Fatalf("the address was not turned away: %d", code)
 	}
-	// The audit log has the logins, the refusals and the changes, and no password.
+}
+
+// passwordsAreNotInTheLogs: the audit log has the logins, the refusals and the changes, and no password.
+func passwordsAreNotInTheLogs(r *rig) {
+	t := r.t
 	_, ab := r.want(200, "GET", "/api/v1/audit?limit=200", r.admin, "")
 	for _, w := range []string{`"login"`, `"password.set"`, `"password.change"`, `"password.clear"`} {
 		if !strings.Contains(string(ab), w) {
@@ -137,7 +173,6 @@ func TestPasswords(t *testing.T) {
 			t.Errorf("the password %q is in the audit log or the log", secret)
 		}
 	}
-	_ = ctx
 }
 
 func itoaT(n int) string {
