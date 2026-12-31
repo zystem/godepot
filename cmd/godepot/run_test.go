@@ -195,51 +195,81 @@ func newSealKey(t *testing.T) string {
 // serve: answers /healthz, /readyz and /metrics, does the background work as the leader, and on the end of its context lets go of the lease and returns.
 func TestServe(t *testing.T) {
 	standEnv(t)
+	sv := &serveRun{t: t}
+	sv.start()
+	sv.answers()
+	sv.metrics()
+	sv.endsAndLetsGo()
+}
+
+// serveRun is what the steps of TestServe share: the program, its context and the channel that says it ended.
+type serveRun struct {
+	t    *testing.T
+	a    *app
+	stop context.CancelFunc
+	done chan error
+}
+
+func (sv *serveRun) start() {
+	t := sv.t
 	cfg, err := loadConfig(os.Getenv)
 	if err != nil {
 		t.Fatal(err)
 	}
 	cfg.Port, cfg.MetricsPort, cfg.CollectEvery = 18150, 18151, time.Second
-	a := newApp(cfg, os.Stdout, os.Stderr)
-	if err := a.start(context.Background(), false); err != nil {
+	sv.a = newApp(cfg, os.Stdout, os.Stderr)
+	if err := sv.a.start(context.Background(), false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.db.Exec(context.Background(), meta.S("DELETE FROM lease")); err != nil { // what an earlier test left
+	if _, err := sv.a.db.Exec(context.Background(), meta.S("DELETE FROM lease")); err != nil { // what an earlier test left
 		t.Fatal(err)
 	}
 	ctx, stop := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- a.serve(ctx) }()
+	sv.stop = stop
+	sv.done = make(chan error, 1)
+	go func() { sv.done <- sv.a.serve(ctx) }()
+}
 
-	get := func(url string) (int, string) {
-		for i := 0; i < 50; i++ {
-			resp, err := http.Get(url)
-			if err == nil {
-				b, _ := io.ReadAll(resp.Body)
-				_ = resp.Body.Close()
-				return resp.StatusCode, string(b)
-			}
-			time.Sleep(100 * time.Millisecond)
+func (sv *serveRun) get(url string) (int, string) {
+	for i := 0; i < 50; i++ {
+		resp, err := http.Get(url)
+		if err == nil {
+			b, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			return resp.StatusCode, string(b)
 		}
-		t.Fatalf("%s does not answer", url)
-		return 0, ""
-	}
-	if c, b := get("http://127.0.0.1:18150/healthz"); c != 200 || b != "ok\n" {
-		t.Fatalf("healthz: %d %q", c, b)
-	}
-	if c, b := get("http://127.0.0.1:18150/readyz"); c != 200 || !strings.Contains(b, `"status":"ready"`) {
-		t.Fatalf("readyz: %d %q", c, b)
-	}
-	deadline := time.Now().Add(15 * time.Second)
-	for a.m.leader.Value() != 1 && time.Now().Before(deadline) {
 		time.Sleep(100 * time.Millisecond)
 	}
-	if _, b := get("http://127.0.0.1:18151/metrics"); !strings.Contains(b, "\ngodepot_up 1\n") || !strings.Contains(b, "\ngodepot_leader 1\n") {
-		t.Fatalf("metrics: %s", b)
+	sv.t.Fatalf("%s does not answer", url)
+	return 0, ""
+}
+
+func (sv *serveRun) answers() {
+	t := sv.t
+	if c, b := sv.get("http://127.0.0.1:18150/healthz"); c != 200 || b != "ok\n" {
+		t.Fatalf("healthz: %d %q", c, b)
 	}
-	stop()
+	if c, b := sv.get("http://127.0.0.1:18150/readyz"); c != 200 || !strings.Contains(b, `"status":"ready"`) {
+		t.Fatalf("readyz: %d %q", c, b)
+	}
+}
+
+func (sv *serveRun) metrics() {
+	deadline := time.Now().Add(15 * time.Second)
+	for sv.a.m.leader.Value() != 1 && time.Now().Before(deadline) {
+		time.Sleep(100 * time.Millisecond)
+	}
+	if _, b := sv.get("http://127.0.0.1:18151/metrics"); !strings.Contains(b, "\ngodepot_up 1\n") || !strings.Contains(b, "\ngodepot_leader 1\n") {
+		sv.t.Fatalf("metrics: %s", b)
+	}
+}
+
+// endsAndLetsGo: serve ends when told to, the gauges go to 0 and the lease is let go.
+func (sv *serveRun) endsAndLetsGo() {
+	t, a := sv.t, sv.a
+	sv.stop()
 	select {
-	case err := <-done:
+	case err := <-sv.done:
 		if err != nil {
 			t.Fatalf("serve: %v", err)
 		}
