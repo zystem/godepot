@@ -255,69 +255,118 @@ func TestTheModeIsKeptInTheDatabase(t *testing.T) {
 
 func TestMovingTheSecretsBetweenTheModes(t *testing.T) {
 	db := testutil.DB(t)
-	ctx := context.Background()
 	hs, clk := newStand(), &clock{time.Unix(1_800_000_000, 0)}
-	path := filepath.Join(t.TempDir(), "seal.key")
-	key, _, err := seal.Open(ctx, db, path, clk.t)
+	m := &moveRun{t: t, ctx: context.Background(), db: db, hs: hs, clk: clk, path: filepath.Join(t.TempDir(), "seal.key")}
+	m.want = map[string]string{"ldap": "directory-password", "upstream/hub": "hub-password", "upstream/npm": "npm-token-token"}
+	m.sealLocally()
+	m.dryRunWritesNothing()
+	m.move()
+	m.readWithNoKeyFile()
+	m.secondMoveIsRefused()
+	m.andBack()
+	m.hsmgateDownStopsTheMove()
+}
+
+// moveRun is what the steps of TestMovingTheSecretsBetweenTheModes share: the database, the stand, the key and the stores of both modes.
+type moveRun struct {
+	t     *testing.T
+	ctx   context.Context
+	db    meta.DB
+	hs    *stand
+	clk   *clock
+	path  string
+	want  map[string]string
+	key   *seal.Key
+	local *seal.Store
+	h     *seal.Hsmgate
+	rows  *seal.Store
+	again *seal.Store
+	back  *seal.Key
+}
+
+func (m *moveRun) sealLocally() {
+	t := m.t
+	key, _, err := seal.Open(m.ctx, m.db, m.path, m.clk.t)
 	if err != nil {
 		t.Fatal(err)
 	}
-	local := &seal.Store{DB: db, Key: key, Now: clk.now}
-	want := map[string]string{"ldap": "directory-password", "upstream/hub": "hub-password", "upstream/npm": "npm-token-token"}
-	for k, v := range want {
-		if err := local.Set(ctx, k, v, "root"); err != nil {
+	m.key = key
+	m.local = &seal.Store{DB: m.db, Key: key, Now: m.clk.now}
+	for k, v := range m.want {
+		if err := m.local.Set(m.ctx, k, v, "root"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	h := &seal.Hsmgate{T: hs, KeyName: "godepot", Now: clk.now}
-	// a dry run opens and seals, writes nothing: the database stays in the mode local
-	if n, err := local.Convert(ctx, seal.Local(key), h, true); err != nil || n != 3 {
+	m.h = &seal.Hsmgate{T: m.hs, KeyName: "godepot", Now: m.clk.now}
+}
+
+// dryRunWritesNothing: a dry run opens and seals, writes nothing: the database stays in the mode local.
+func (m *moveRun) dryRunWritesNothing() {
+	t := m.t
+	if n, err := m.local.Convert(m.ctx, seal.Local(m.key), m.h, true); err != nil || n != 3 {
 		t.Fatal(n, err)
 	}
-	if _, _, err := seal.Open(ctx, db, path, clk.t); err != nil {
+	if _, _, err := seal.Open(m.ctx, m.db, m.path, m.clk.t); err != nil {
 		t.Fatalf("the database changed in a dry run: %v", err)
 	}
-	// the move
-	if n, err := local.Convert(ctx, seal.Local(key), h, false); err != nil || n != 3 {
+}
+
+func (m *moveRun) move() {
+	t := m.t
+	if n, err := m.local.Convert(m.ctx, seal.Local(m.key), m.h, false); err != nil || n != 3 {
 		t.Fatal(n, err)
 	}
-	if _, _, err := seal.Open(ctx, db, path, clk.t); !errors.Is(err, seal.ErrWrongMode) {
+	if _, _, err := seal.Open(m.ctx, m.db, m.path, m.clk.t); !errors.Is(err, seal.ErrWrongMode) {
 		t.Fatalf("a replica with the key file after the move: %v", err)
 	}
-	if err := seal.OpenRows(ctx, db, h, clk.t); err != nil {
+	if err := seal.OpenRows(m.ctx, m.db, m.h, m.clk.t); err != nil {
 		t.Fatal(err)
 	}
-	// read by a program that has no key file at all
-	rows := &seal.Store{DB: db, Hsm: h}
-	for k, v := range want {
-		if got, _, err := rows.Get(ctx, k); err != nil || got != v {
-			t.Fatalf("%s after the move: %q %v", k, got, err)
+}
+
+// readWithNoKeyFile: read by a program that has no key file at all.
+func (m *moveRun) readWithNoKeyFile() {
+	m.rows = &seal.Store{DB: m.db, Hsm: m.h}
+	for k, v := range m.want {
+		if got, _, err := m.rows.Get(m.ctx, k); err != nil || got != v {
+			m.t.Fatalf("%s after the move: %q %v", k, got, err)
 		}
 	}
-	// a second move from the old way is refused: the database is not in it any more, nothing is written
-	if _, err := local.Convert(ctx, seal.Local(key), h, false); !errors.Is(err, seal.ErrWrongMode) {
-		t.Fatalf("a second move: %v", err)
+}
+
+// secondMoveIsRefused: a second move from the old way is refused: the database is not in it any more, nothing is written.
+func (m *moveRun) secondMoveIsRefused() {
+	if _, err := m.local.Convert(m.ctx, seal.Local(m.key), m.h, false); !errors.Is(err, seal.ErrWrongMode) {
+		m.t.Fatalf("a second move: %v", err)
 	}
-	// and back
-	if n, err := rows.Convert(ctx, h, seal.Local(key), false); err != nil || n != 3 {
+}
+
+func (m *moveRun) andBack() {
+	t := m.t
+	if n, err := m.rows.Convert(m.ctx, m.h, seal.Local(m.key), false); err != nil || n != 3 {
 		t.Fatal(n, err)
 	}
-	back, _, err := seal.Open(ctx, db, path, clk.t)
+	back, _, err := seal.Open(m.ctx, m.db, m.path, m.clk.t)
 	if err != nil {
 		t.Fatal(err)
 	}
-	again := &seal.Store{DB: db, Key: back}
-	for k, v := range want {
-		if got, _, err := again.Get(ctx, k); err != nil || got != v {
+	m.back = back
+	m.again = &seal.Store{DB: m.db, Key: back}
+	for k, v := range m.want {
+		if got, _, err := m.again.Get(m.ctx, k); err != nil || got != v {
 			t.Fatalf("%s after the way back: %q %v", k, got, err)
 		}
 	}
-	// hsmgate down: the move stops and writes nothing
-	hs.set(locked)
-	if _, err := again.Convert(ctx, seal.Local(back), h, false); !errors.Is(err, seal.ErrUnavailable) {
+}
+
+// hsmgateDownStopsTheMove: hsmgate down: the move stops and writes nothing.
+func (m *moveRun) hsmgateDownStopsTheMove() {
+	t := m.t
+	m.hs.set(locked)
+	if _, err := m.again.Convert(m.ctx, seal.Local(m.back), m.h, false); !errors.Is(err, seal.ErrUnavailable) {
 		t.Fatalf("a move while hsmgate is down: %v", err)
 	}
-	if got, _, err := again.Get(ctx, "ldap"); err != nil || got != "directory-password" {
+	if got, _, err := m.again.Get(m.ctx, "ldap"); err != nil || got != "directory-password" {
 		t.Fatal(got, err)
 	}
 }

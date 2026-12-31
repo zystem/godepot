@@ -75,7 +75,26 @@ func deployVersion(r *rig, v string, jar []byte) {
 
 // The report is what enforcing removes, and the bytes it says are freed are the bytes that are freed (docs/plan.md, step 7).
 func TestCleanupReportEqualsEnforcement(t *testing.T) {
-	r := newRig(t, repos(strings.Replace(mvnClean, "%s", "", 1)))
+	c := &cleanupRun{t: t, r: newRig(t, repos(strings.Replace(mvnClean, "%s", "", 1)))}
+	c.deployVersions()
+	c.dryReport()
+	c.enforceOffRemovesNothing()
+	c.enforce()
+	c.theTrashFreesNothingYet()
+	c.emptiedTheBytesAreFreed()
+}
+
+// cleanupRun is what the steps of TestCleanupReportEqualsEnforcement share: the rig, the dry report, the run that enforced, and the live bytes before it.
+type cleanupRun struct {
+	t      *testing.T
+	r      *rig
+	dry    cleanReport
+	run    cleanReport
+	before int64
+}
+
+func (c *cleanupRun) deployVersions() {
+	r := c.r
 	r.trash.Days = 7
 	shared := blobBytes(5000, 3)
 	deployVersion(r, "1.0", blobBytes(4000, 1))
@@ -85,8 +104,12 @@ func TestCleanupReportEqualsEnforcement(t *testing.T) {
 	deployVersion(r, "2.0", shared)
 	r.advance(24 * time.Hour)
 	deployVersion(r, "2.1", blobBytes(2000, 5))
+}
 
-	dry := r.report("GET", "mvn")
+func (c *cleanupRun) dryReport() {
+	t, r := c.t, c.r
+	c.dry = r.report("GET", "mvn")
+	dry := c.dry
 	if dry.Enforced || r.versions(dry) != "com/acme/app@1.0,com/acme/app@1.1" || dry.Kept != 2 || dry.Considered != 5 {
 		t.Fatalf("the dry report: %+v (%s)", dry, r.versions(dry))
 	}
@@ -94,20 +117,28 @@ func TestCleanupReportEqualsEnforcement(t *testing.T) {
 	if dry.Freed >= dry.Bytes || dry.Freed < 4000 {
 		t.Fatalf("freed %d of %d", dry.Freed, dry.Bytes)
 	}
-	before := r.liveBytes()
-	// The dry report changed nothing; the policy has enforce off, so a run removes nothing either.
+	c.before = r.liveBytes()
+}
+
+// enforceOffRemovesNothing: the dry report changed nothing; the policy has enforce off, so a run removes nothing either.
+func (c *cleanupRun) enforceOffRemovesNothing() {
+	t, r := c.t, c.r
 	if run := r.report("POST", "mvn"); run.Enforced || len(run.Remove) != 2 || run.Remove[0].Removed {
 		t.Fatalf("a run with enforce off: %+v", run)
 	}
 	r.expect(r.get("/repository/mvn/com/acme/app/1.0/app-1.0.jar"), 200)
+}
 
-	// Turn enforce on (a new settings file), run, and see that it removed what the dry report named.
+// enforce: turn enforce on (a new settings file), run, and see that it removed what the dry report named.
+func (c *cleanupRun) enforce() {
+	t, r := c.t, c.r
 	set, err := parseSettings(repos(strings.Replace(mvnClean, "%s", `, "enforce": true`, 1)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	r.setSettings(set)
-	run := r.report("POST", "mvn")
+	c.run = r.report("POST", "mvn")
+	run, dry := c.run, c.dry
 	if !run.Enforced || r.versions(run) != r.versions(dry) || run.Bytes != dry.Bytes || run.Freed != dry.Freed {
 		t.Fatalf("enforcement %+v differs from the dry report %+v", run, dry)
 	}
@@ -122,16 +153,23 @@ func TestCleanupReportEqualsEnforcement(t *testing.T) {
 	if strings.Contains(md, "<version>1.0</version>") || !strings.Contains(md, "<version>2.1</version>") {
 		t.Fatalf("metadata after the cleanup:\n%s", md)
 	}
-	// In the trash, nothing is freed yet.
+}
+
+// theTrashFreesNothingYet: in the trash, nothing is freed yet; a second run finds nothing more.
+func (c *cleanupRun) theTrashFreesNothingYet() {
+	t, r := c.t, c.r
 	r.collect()
-	if r.liveBytes() != before {
-		t.Fatalf("the trash freed bytes: %d -> %d", before, r.liveBytes())
+	if r.liveBytes() != c.before {
+		t.Fatalf("the trash freed bytes: %d -> %d", c.before, r.liveBytes())
 	}
-	// A second run finds nothing more.
 	if again := r.report("GET", "mvn"); len(again.Remove) != 0 {
 		t.Fatalf("again: %+v", again)
 	}
-	// Emptied, the bytes the report said are freed.
+}
+
+// emptiedTheBytesAreFreed: emptied, the bytes the report said are freed.
+func (c *cleanupRun) emptiedTheBytesAreFreed() {
+	t, r := c.t, c.r
 	var items struct{ Items []struct{ ID string } }
 	_ = json.Unmarshal(r.expect(r.get("/api/v1/trash?repository=mvn"), 200).body, &items)
 	if len(items.Items) != 2 {
@@ -141,8 +179,8 @@ func TestCleanupReportEqualsEnforcement(t *testing.T) {
 		r.expect(r.do("DELETE", "/api/v1/trash/"+it.ID, nil), 204)
 	}
 	r.collect()
-	if freed := before - r.liveBytes(); freed != run.Freed {
-		t.Fatalf("the report said %d freed, %d were", run.Freed, freed)
+	if freed := c.before - r.liveBytes(); freed != c.run.Freed {
+		t.Fatalf("the report said %d freed, %d were", c.run.Freed, freed)
 	}
 	if r.auditCount("cleanup", "enforced=true") != 1 {
 		t.Fatal("no audit line of the cleanup")
