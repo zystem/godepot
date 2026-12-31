@@ -63,61 +63,76 @@ func (g *registry) handler() http.HandlerFunc {
 		case r.URL.Path == "/v2/":
 			w.WriteHeader(200)
 		case strings.Contains(p, "/manifests/"):
-			name, ref, _ := strings.Cut(p, "/manifests/")
-			var im *image
-			for tag, c := range g.images[name] {
-				if tag == ref || c.digest() == ref {
-					im = c
-				}
-			}
-			if im == nil {
-				http.NotFound(w, r)
-				return
-			}
-			w.Header().Set("Content-Type", "application/vnd.oci.image.manifest.v1+json")
-			w.Header().Set("Docker-Content-Digest", im.digest())
-			w.Header().Set("Content-Length", strconv.Itoa(len(im.manifest)))
-			if r.Method != http.MethodHead {
-				_, _ = w.Write(im.manifest)
-			}
+			g.serveManifest(w, r, p)
 		case strings.Contains(p, "/blobs/"):
-			name, d, _ := strings.Cut(p, "/blobs/")
-			if hook != nil {
-				g.mu.Unlock()
-				done := hook(w, r)
-				g.mu.Lock()
-				if done {
-					return
-				}
-			}
-			for _, im := range g.images[name] {
-				for _, b := range [][]byte{im.config, im.layer} {
-					if "sha256:"+sum(b) == d {
-						w.Header().Set("Content-Length", strconv.Itoa(len(b)))
-						if r.Method != http.MethodHead {
-							_, _ = w.Write(b)
-						}
-						return
-					}
-				}
-			}
-			http.NotFound(w, r)
+			g.serveBlob(w, r, p, hook)
 		case strings.HasSuffix(p, "/tags/list"):
-			name := strings.TrimSuffix(p, "/tags/list")
-			tags, ok := g.images[name]
-			if !ok {
-				http.NotFound(w, r)
-				return
-			}
-			list := []string{}
-			for t := range tags {
-				list = append(list, t)
-			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"name": name, "tags": list})
+			g.serveTags(w, r, p)
 		default:
 			http.NotFound(w, r)
 		}
 	}
+}
+
+// serveManifest answers a manifest by tag or by digest; the lock of the registry is held.
+func (g *registry) serveManifest(w http.ResponseWriter, r *http.Request, p string) {
+	name, ref, _ := strings.Cut(p, "/manifests/")
+	var im *image
+	for tag, c := range g.images[name] {
+		if tag == ref || c.digest() == ref {
+			im = c
+		}
+	}
+	if im == nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "application/vnd.oci.image.manifest.v1+json")
+	w.Header().Set("Docker-Content-Digest", im.digest())
+	w.Header().Set("Content-Length", strconv.Itoa(len(im.manifest)))
+	if r.Method != http.MethodHead {
+		_, _ = w.Write(im.manifest)
+	}
+}
+
+// serveBlob answers a config or a layer by digest; the lock of the registry is held, and let go of while the hook runs.
+func (g *registry) serveBlob(w http.ResponseWriter, r *http.Request, p string, hook func(w http.ResponseWriter, r *http.Request) bool) {
+	name, d, _ := strings.Cut(p, "/blobs/")
+	if hook != nil {
+		g.mu.Unlock()
+		done := hook(w, r)
+		g.mu.Lock()
+		if done {
+			return
+		}
+	}
+	for _, im := range g.images[name] {
+		for _, b := range [][]byte{im.config, im.layer} {
+			if "sha256:"+sum(b) == d {
+				w.Header().Set("Content-Length", strconv.Itoa(len(b)))
+				if r.Method != http.MethodHead {
+					_, _ = w.Write(b)
+				}
+				return
+			}
+		}
+	}
+	http.NotFound(w, r)
+}
+
+// serveTags lists the tags of a name; the lock of the registry is held.
+func (g *registry) serveTags(w http.ResponseWriter, r *http.Request, p string) {
+	name := strings.TrimSuffix(p, "/tags/list")
+	tags, ok := g.images[name]
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	list := []string{}
+	for t := range tags {
+		list = append(list, t)
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"name": name, "tags": list})
 }
 
 func proxyOCI(f *fake, more string) string {
