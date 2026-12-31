@@ -87,39 +87,69 @@ func (f *fakeSecrets) Get(_ context.Context, name string) (string, bool, error) 
 
 // With no variable in the settings the credential is the one kept in the database: read again after storedFor, or at once when it was changed here.
 func TestCredentialsFromTheDatabase(t *testing.T) {
-	db := &fakeSecrets{values: map[string]string{}}
-	now := time.Unix(1_800_000_000, 0)
-	pool := &Pool{Secrets: db, Now: func() time.Time { return now }}
-	user := &settings.Repo{Name: "hub", Upstream: &settings.Upstream{URL: "https://upstream.example", Username: "bot"}}
-	anon := &settings.Repo{Name: "open", Upstream: &settings.Upstream{URL: "https://upstream.example"}}
+	c := &credRun{t: t, db: &fakeSecrets{values: map[string]string{}}, now: time.Unix(1_800_000_000, 0)}
+	c.pool = &Pool{Secrets: c.db, Now: func() time.Time { return c.now }}
+	c.user = &settings.Repo{Name: "hub", Upstream: &settings.Upstream{URL: "https://upstream.example", Username: "bot"}}
+	c.anon = &settings.Repo{Name: "open", Upstream: &settings.Upstream{URL: "https://upstream.example"}}
+	c.noPassword()
+	c.passwordIsTaken()
+	c.newPasswordAfterTheTime()
+	c.databaseIsGone()
+}
 
-	if _, err := pool.Client(user); err == nil || !strings.Contains(err.Error(), "PUT /api/v1/credentials/upstream/hub") {
+// credRun is what the steps of TestCredentialsFromTheDatabase share: the pool, its clock, the two repositories and the client last made for the user.
+type credRun struct {
+	t    *testing.T
+	db   *fakeSecrets
+	now  time.Time
+	pool *Pool
+	user *settings.Repo
+	anon *settings.Repo
+	c    *Client
+}
+
+func (c *credRun) noPassword() {
+	t := c.t
+	if _, err := c.pool.Client(c.user); err == nil || !strings.Contains(err.Error(), "PUT /api/v1/credentials/upstream/hub") {
 		t.Fatal("a user with no password", err)
 	}
-	c, err := pool.Client(anon)
-	if err != nil || c.user != "" || c.pass != "" || c.token != "" {
-		t.Fatal(c, err)
+	cl, err := c.pool.Client(c.anon)
+	if err != nil || cl.user != "" || cl.pass != "" || cl.token != "" {
+		t.Fatal(cl, err)
 	}
-	db.values["upstream/hub"], db.values["upstream/open"] = "first", "a-token"
-	pool.Forgot("hub")
-	if c, err = pool.Client(user); err != nil || c.user != "bot" || c.pass != "first" || c.token != "" {
-		t.Fatal(c, err)
+}
+
+func (c *credRun) passwordIsTaken() {
+	t := c.t
+	c.db.values["upstream/hub"], c.db.values["upstream/open"] = "first", "a-token"
+	c.pool.Forgot("hub")
+	var err error
+	if c.c, err = c.pool.Client(c.user); err != nil || c.c.user != "bot" || c.c.pass != "first" || c.c.token != "" {
+		t.Fatal(c.c, err)
 	}
-	asked := db.asked
-	if again, err := pool.Client(user); err != nil || again != c || db.asked != asked {
+	asked := c.db.asked
+	if again, err := c.pool.Client(c.user); err != nil || again != c.c || c.db.asked != asked {
 		t.Fatal("the database was asked again at once", err)
 	}
-	db.values["upstream/hub"] = "second"
-	now = now.Add(storedFor)
-	if c, err = pool.Client(user); err != nil || c.pass != "second" {
+}
+
+func (c *credRun) newPasswordAfterTheTime() {
+	t := c.t
+	c.db.values["upstream/hub"] = "second"
+	c.now = c.now.Add(storedFor)
+	var err error
+	if c.c, err = c.pool.Client(c.user); err != nil || c.c.pass != "second" {
 		t.Fatal("the new password was not taken", err)
 	}
-	if c, err = pool.Client(anon); err != nil || c.token != "a-token" || c.user != "" {
-		t.Fatal(c, err)
+	if c.c, err = c.pool.Client(c.anon); err != nil || c.c.token != "a-token" || c.c.user != "" {
+		t.Fatal(c.c, err)
 	}
-	db.err = errors.New("the database is gone")
-	now = now.Add(storedFor)
-	if _, err := pool.Client(user); err == nil || !strings.Contains(err.Error(), "the database is gone") {
-		t.Fatal(err)
+}
+
+func (c *credRun) databaseIsGone() {
+	c.db.err = errors.New("the database is gone")
+	c.now = c.now.Add(storedFor)
+	if _, err := c.pool.Client(c.user); err == nil || !strings.Contains(err.Error(), "the database is gone") {
+		c.t.Fatal(err)
 	}
 }
