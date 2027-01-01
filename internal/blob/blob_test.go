@@ -403,17 +403,30 @@ func TestManyPushesOfTheSameBytesAtOnce(t *testing.T) {
 	}
 }
 
+// reconcileRun carries what the steps of TestReconcile share.
+type reconcileRun struct {
+	t          *testing.T
+	ctx        context.Context
+	r          *rig
+	kept, lost []byte
+}
+
 func TestReconcile(t *testing.T) {
-	r := newRig(t)
-	ctx := context.Background()
-	kept, lost := []byte("kept"), []byte("lost")
-	for i, data := range [][]byte{kept, lost} {
+	x := &reconcileRun{t: t, ctx: context.Background(), r: newRig(t), kept: []byte("kept"), lost: []byte("lost")}
+	x.loseAndStray()
+	x.young()
+	x.old()
+}
+
+// The store loses a blob behind the back of the database, and holds three keys that no row knows.
+func (x *reconcileRun) loseAndStray() {
+	t, ctx, r := x.t, x.ctx, x.r
+	for i, data := range [][]byte{x.kept, x.lost} {
 		if err := r.push("asset:"+strconv.Itoa(i), data); err != nil {
 			t.Fatal(err)
 		}
 	}
-	// The store loses a blob behind the back of the database, and holds three keys that no row knows.
-	rows, err := r.db.Query(ctx, meta.S(`SELECT key FROM blobs WHERE digest = ?`, digestOf(lost)))
+	rows, err := r.db.Query(ctx, meta.S(`SELECT key FROM blobs WHERE digest = ?`, digestOf(x.lost)))
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("%v %v", rows, err)
 	}
@@ -421,17 +434,23 @@ func TestReconcile(t *testing.T) {
 	_, _ = r.store.Put(ctx, "blobs/sha256/ab/"+digestOf([]byte("x"))+"/0011223344556677", bytes.NewReader([]byte("stray")))
 	_, _ = r.store.Put(ctx, "blobs/sha256/cd/"+digestOf([]byte("y"))+"/0011223344556677", bytes.NewReader([]byte("another stray")))
 	_, _ = r.store.Put(ctx, "uploads/00000000000000000000000000000000", bytes.NewReader([]byte("stray upload")))
+}
 
-	// Young: a write in progress may be about to name them, so none is removed. The lost blob is found at once.
+// Young: a write in progress may be about to name them, so none is removed. The lost blob is found at once.
+func (x *reconcileRun) young() {
+	t, ctx, r := x.t, x.ctx, x.r
 	rep, err := r.l.Reconcile(ctx, false)
-	if err != nil || rep.Strays != 0 || len(rep.Missing) != 1 || rep.Missing[0] != digestOf(lost) || rep.Checked != 2 {
+	if err != nil || rep.Strays != 0 || len(rep.Missing) != 1 || rep.Missing[0] != digestOf(x.lost) || rep.Checked != 2 {
 		t.Fatalf("young: %+v %v", rep, err)
 	}
 	if n := len(r.store.all()); n != 4 {
 		t.Fatalf("young keys were removed: %d keys are left of 4", n)
 	}
+}
 
-	// Old: a dry pass counts them and changes nothing; the real pass removes them and the blob that is there stays.
+// Old: a dry pass counts them and changes nothing; the real pass removes them and the blob that is there stays.
+func (x *reconcileRun) old() {
+	t, ctx, r := x.t, x.ctx, x.r
 	r.pass(2 * time.Hour)
 	dry, err := r.l.Reconcile(ctx, true)
 	if err != nil || dry.Strays != 3 || len(dry.Missing) != 1 {
@@ -440,14 +459,14 @@ func TestReconcile(t *testing.T) {
 	if n := len(r.store.all()); n != 4 {
 		t.Fatalf("a dry reconcile changed the store: %d keys", n)
 	}
-	rep, err = r.l.Reconcile(ctx, false)
+	rep, err := r.l.Reconcile(ctx, false)
 	if err != nil || rep.Strays != 3 {
 		t.Fatalf("%+v %v", rep, err)
 	}
 	if n := len(r.store.all()); n != 1 {
 		t.Fatalf("after reconcile: %v", r.store.all())
 	}
-	if got, err := r.read(digestOf(kept)); err != nil || string(got) != "kept" {
+	if got, err := r.read(digestOf(x.kept)); err != nil || string(got) != "kept" {
 		t.Fatal(err)
 	}
 }
