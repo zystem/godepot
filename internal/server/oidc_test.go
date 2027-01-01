@@ -44,18 +44,36 @@ func body(tok, account string) string {
 	return string(b)
 }
 
-func TestACIJobExchangesItsToken(t *testing.T) {
-	r := newRig(t)
-	i := testutil.NewIssuer(t)
-	r.trusting(i)
-	job := i.Sign(t, "RS256", i.Claims(nil), nil)
-	h, b := r.want(201, "POST", "/api/v1/oidc/token", "", body(job, ""))
-	var got struct {
+// jobRun carries what the steps of TestACIJobExchangesItsToken share.
+type jobRun struct {
+	t   *testing.T
+	r   *rig
+	i   *testutil.Issuer
+	job string // the token of the job
+	got struct {
 		Token     string
 		Account   string
 		ExpiresAt int64 `json:"expires_at"`
 	}
-	jsonOf(t, b, &got)
+}
+
+func TestACIJobExchangesItsToken(t *testing.T) {
+	r := newRig(t)
+	i := testutil.NewIssuer(t)
+	r.trusting(i)
+	x := &jobRun{t: t, r: r, i: i, job: i.Sign(t, "RS256", i.Claims(nil), nil)}
+	x.exchange()
+	x.secondTrust()
+	x.noTrustFits()
+	x.tokensThatAreNotAccepted()
+	x.auditLog()
+}
+
+func (x *jobRun) exchange() {
+	t, r := x.t, x.r
+	h, b := r.want(201, "POST", "/api/v1/oidc/token", "", body(x.job, ""))
+	got := &x.got
+	jsonOf(t, b, got)
 	left := got.ExpiresAt - r.clock.Load()
 	if got.Account != "ci-build" || !strings.HasPrefix(got.Token, "gd_") || left < 14*60 || left > 15*60 || h.Get("Cache-Control") != "no-store" {
 		t.Fatalf("%s %v", b, h)
@@ -71,10 +89,13 @@ func TestACIJobExchangesItsToken(t *testing.T) {
 	r.clock.Add(15*60 + 1)
 	r.want(401, "GET", "/repository/files/releases/app/1.0", got.Token, "")
 	r.clock.Add(-(15*60 + 1))
+}
 
-	// the second trust: chosen by name, and its conditions are a number and a boolean
+// the second trust: chosen by name, and its conditions are a number and a boolean
+func (x *jobRun) secondTrust() {
+	t, r, i := x.t, x.r, x.i
 	second := i.Sign(t, "ES256", i.Claims(map[string]any{"run_number": 7, "protected": true}), nil)
-	_, b = r.want(201, "POST", "/api/v1/oidc/token", "", body(second, "second"))
+	_, b := r.want(201, "POST", "/api/v1/oidc/token", "", body(second, "second"))
 	if !strings.Contains(string(b), `"second"`) {
 		t.Fatalf("%s", b)
 	}
@@ -82,9 +103,12 @@ func TestACIJobExchangesItsToken(t *testing.T) {
 	if !strings.Contains(string(b), `"ci-build"`) {
 		t.Fatalf("the first trust that fits: %s", b)
 	}
-	r.want(403, "POST", "/api/v1/oidc/token", "", body(job, "second"))
+	r.want(403, "POST", "/api/v1/oidc/token", "", body(x.job, "second"))
+}
 
-	// no trust fits: another repository, a ref outside the pattern, a claim that is missing, one that is a list
+// no trust fits: another repository, a ref outside the pattern, a claim that is missing, one that is a list
+func (x *jobRun) noTrustFits() {
+	t, r, i := x.t, x.r, x.i
 	for _, more := range []map[string]any{
 		{"repository": "evil/app"}, {"ref": "refs/tags/v1"}, {"ref": nil}, {"repository": []string{"corp/app"}},
 		// an account that is a user, an admin user, an admin robot, one that does not exist
@@ -97,11 +121,14 @@ func TestACIJobExchangesItsToken(t *testing.T) {
 	}
 	// a disabled robot
 	r.want(204, "POST", "/api/v1/accounts/ci-build/disable", r.admin, "")
-	r.want(403, "POST", "/api/v1/oidc/token", "", body(job, ""))
-	r.want(401, "GET", "/repository/files/releases/app/1.0", got.Token, "")
+	r.want(403, "POST", "/api/v1/oidc/token", "", body(x.job, ""))
+	r.want(401, "GET", "/repository/files/releases/app/1.0", x.got.Token, "")
 	r.want(204, "POST", "/api/v1/accounts/ci-build/enable", r.admin, "")
+}
 
-	// tokens that are not accepted: the same words whatever is wrong
+// tokens that are not accepted: the same words whatever is wrong
+func (x *jobRun) tokensThatAreNotAccepted() {
+	t, r, i := x.t, x.r, x.i
 	other := testutil.NewIssuer(t)
 	var said string
 	for _, bad := range []string{
@@ -122,8 +149,11 @@ func TestACIJobExchangesItsToken(t *testing.T) {
 	}
 	r.want(405, "GET", "/api/v1/oidc/token", "", "")
 	r.want(400, "POST", "/api/v1/oidc/token", "", `{"jwt": "x"}`)
+}
 
-	// the audit log says who and why, and holds no job token and no secret
+// the audit log says who and why, and holds no job token and no secret
+func (x *jobRun) auditLog() {
+	t, r, job := x.t, x.r, x.job
 	rows := r.auditRows("oidc.exchange")
 	var all strings.Builder
 	for _, row := range rows {
@@ -134,7 +164,7 @@ func TestACIJobExchangesItsToken(t *testing.T) {
 			t.Errorf("no %q in the audit log:\n%s", want, all.String())
 		}
 	}
-	for _, secret := range []string{job, strings.Split(job, ".")[2], strings.SplitN(got.Token, "_", 3)[2]} {
+	for _, secret := range []string{job, strings.Split(job, ".")[2], strings.SplitN(x.got.Token, "_", 3)[2]} {
 		if strings.Contains(all.String(), secret) || strings.Contains(r.log.String(), secret) {
 			t.Fatal("a secret is in a log")
 		}
