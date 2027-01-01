@@ -139,14 +139,31 @@ func TestTrapT31TokenNeedsAnEndAndAScope(t *testing.T) {
 	}
 }
 
+// revokeRun carries what the steps of TestRevokeAndDisable share.
+type revokeRun struct {
+	t      *testing.T
+	ctx    context.Context
+	s      *auth.Store
+	t1, t2 string
+	i1     *auth.TokenInfo
+}
+
 func TestRevokeAndDisable(t *testing.T) {
-	ctx := context.Background()
 	s, _ := store(t)
+	x := &revokeRun{t: t, ctx: context.Background(), s: s}
+	x.revoke()
+	x.disable()
+	x.list()
+}
+
+func (x *revokeRun) revoke() {
+	t, ctx, s := x.t, x.ctx, x.s
 	if err := s.CreateAccount(ctx, "ann", "user", true); err != nil {
 		t.Fatal(err)
 	}
-	t1, i1, _ := s.CreateToken(ctx, "ann", all, time.Hour, "")
-	t2, _, _ := s.CreateToken(ctx, "ann", all, time.Hour, "")
+	x.t1, x.i1, _ = s.CreateToken(ctx, "ann", all, time.Hour, "")
+	x.t2, _, _ = s.CreateToken(ctx, "ann", all, time.Hour, "")
+	t1, t2, i1 := x.t1, x.t2, x.i1
 	p, err := s.Authenticate(ctx, t1)
 	if err != nil || !p.Admin {
 		t.Fatalf("%+v %v", p, err)
@@ -163,6 +180,10 @@ func TestRevokeAndDisable(t *testing.T) {
 	if _, err := s.Authenticate(ctx, t2); err != nil {
 		t.Fatalf("the other token of the account: %v", err)
 	}
+}
+
+func (x *revokeRun) disable() {
+	t, ctx, s, t2 := x.t, x.ctx, x.s, x.t2
 	if err := s.SetDisabled(ctx, "ann", true); err != nil {
 		t.Fatal(err)
 	}
@@ -181,6 +202,10 @@ func TestRevokeAndDisable(t *testing.T) {
 	if err := s.SetDisabled(ctx, "nobody", true); !errors.Is(err, auth.ErrNoAccount) {
 		t.Fatalf("%v", err)
 	}
+}
+
+func (x *revokeRun) list() {
+	t, ctx, s := x.t, x.ctx, x.s
 	list, err := s.Tokens(ctx, "ann")
 	if err != nil || len(list) != 2 {
 		t.Fatalf("%v %v", list, err)
