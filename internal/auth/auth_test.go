@@ -21,19 +21,43 @@ func store(t *testing.T) (*auth.Store, *atomic.Int64) {
 
 var all = []auth.Grant{{Repositories: []string{"*"}, Actions: []string{auth.Read, auth.Write}}}
 
+// tokenRun carries what the steps of TestTokenLife share.
+type tokenRun struct {
+	t     *testing.T
+	ctx   context.Context
+	s     *auth.Store
+	clock *atomic.Int64
+	tok   string
+	info  *auth.TokenInfo
+}
+
 func TestTokenLife(t *testing.T) {
-	ctx := context.Background()
 	s, clock := store(t)
+	r := &tokenRun{t: t, ctx: context.Background(), s: s, clock: clock}
+	r.accounts()
+	r.makeAndAuthenticate()
+	r.secretIsNotKept()
+	r.badTokens()
+	r.itEnds()
+}
+
+func (r *tokenRun) accounts() {
+	t, ctx, s := r.t, r.ctx, r.s
 	if err := s.CreateAccount(ctx, "ci-build", "robot", false); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.CreateAccount(ctx, "ci-build", "robot", false); !errors.Is(err, auth.ErrExists) {
 		t.Fatalf("a second account of the name: %v", err)
 	}
+}
+
+func (r *tokenRun) makeAndAuthenticate() {
+	t, ctx, s := r.t, r.ctx, r.s
 	tok, info, err := s.CreateToken(ctx, "ci-build", all, time.Hour, "for the build")
 	if err != nil {
 		t.Fatal(err)
 	}
+	r.tok, r.info = tok, info
 	if !strings.HasPrefix(tok, "gd_"+info.ID+"_") {
 		t.Fatalf("the token %q does not carry its id %s", tok, info.ID)
 	}
@@ -44,8 +68,11 @@ func TestTokenLife(t *testing.T) {
 	if !p.ScopeAllows("files", "a/b", auth.Write) || p.ScopeAllows("files", "a/b", auth.Delete) {
 		t.Fatal("the scope of the token is not what it was made with")
 	}
+}
 
-	// the secret is not kept: the database holds the digest only
+// the secret is not kept: the database holds the digest only
+func (r *tokenRun) secretIsNotKept() {
+	t, ctx, s, tok := r.t, r.ctx, r.s, r.tok
 	rows, err := s.DB.Query(ctx, mustStmt(`SELECT digest FROM tokens`))
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("rows: %v %v", rows, err)
@@ -54,20 +81,27 @@ func TestTokenLife(t *testing.T) {
 	if strings.Contains(rows[0][0].(string), secret) || rows[0][0].(string) == secret {
 		t.Fatal("the secret is in the database")
 	}
+}
 
-	// a wrong secret, a wrong id, text that is not a token
+// a wrong secret, a wrong id, text that is not a token
+func (r *tokenRun) badTokens() {
+	t, ctx, s, tok, info := r.t, r.ctx, r.s, r.tok, r.info
+	secret := strings.SplitN(tok, "_", 3)[2]
 	for _, bad := range []string{tok + "x", "gd_" + info.ID + "_" + strings.Repeat("a", 43), "gd_000000000000_" + secret, "nonsense", "", "gd_", "gd_" + info.ID} {
 		if _, err := s.Authenticate(ctx, bad); !errors.Is(err, auth.ErrInvalid) {
 			t.Errorf("%q: %v", bad, err)
 		}
 	}
+}
 
-	// it ends
-	clock.Add(3599)
+// it ends
+func (r *tokenRun) itEnds() {
+	t, ctx, s, tok := r.t, r.ctx, r.s, r.tok
+	r.clock.Add(3599)
 	if _, err := s.Authenticate(ctx, tok); err != nil {
 		t.Fatalf("one second before the end: %v", err)
 	}
-	clock.Add(1)
+	r.clock.Add(1)
 	if _, err := s.Authenticate(ctx, tok); err == nil || !strings.Contains(err.Error(), "expired") {
 		t.Fatalf("at the end: %v", err)
 	}

@@ -60,14 +60,46 @@ func (r *rig) upload(path, name, version, filename string, content []byte, extra
 	return r.do("POST", path, body, "Content-Type", ct)
 }
 
-func TestPyPIHosted(t *testing.T) {
-	r := newRig(t, repos(`{"name": "py", "format": "pypi", "kind": "hosted"}`))
-	whl := wheel("Foo-Bar", "1.0", ">=3.8")
-	sdist := blobBytes(3000, 5)
-	r.expect(r.upload("/repository/py/legacy/", "Foo_Bar", "1.0", "Foo_Bar-1.0-py3-none-any.whl", whl), 201)
-	r.expect(r.upload("/repository/py/legacy/", "foo.bar", "1.0", "foo-bar-1.0.tar.gz", sdist), 201)
-	r.expect(r.upload("/repository/py/legacy/", "Foo_Bar", "1.0", "Foo_Bar-1.0-py3-none-any.whl", whl), 200) // the same bytes again
+// pypiRun carries what the steps of TestPyPIHosted share.
+type pypiRun struct {
+	t     *testing.T
+	r     *rig
+	whl   []byte
+	sdist []byte
+	idx   pypiIndex
+}
 
+// pypiIndex is the JSON index (PEP 691) as the test reads it.
+type pypiIndex struct {
+	Name  string
+	Files []struct {
+		Filename string
+		URL      string
+		Hashes   map[string]string
+		Yanked   any
+		Core     any `json:"core-metadata"`
+	}
+	Versions []string
+}
+
+func TestPyPIHosted(t *testing.T) {
+	x := &pypiRun{t: t, r: newRig(t, repos(`{"name": "py", "format": "pypi", "kind": "hosted"}`)), whl: wheel("Foo-Bar", "1.0", ">=3.8"), sdist: blobBytes(3000, 5)}
+	x.upload()
+	x.indexes()
+	x.files()
+	x.yank()
+	x.deleteAFile()
+}
+
+func (x *pypiRun) upload() {
+	r := x.r
+	r.expect(r.upload("/repository/py/legacy/", "Foo_Bar", "1.0", "Foo_Bar-1.0-py3-none-any.whl", x.whl), 201)
+	r.expect(r.upload("/repository/py/legacy/", "foo.bar", "1.0", "foo-bar-1.0.tar.gz", x.sdist), 201)
+	r.expect(r.upload("/repository/py/legacy/", "Foo_Bar", "1.0", "Foo_Bar-1.0-py3-none-any.whl", x.whl), 200) // the same bytes again
+}
+
+func (x *pypiRun) indexes() {
+	t, r, whl, sdist := x.t, x.r, x.whl, x.sdist
 	// The index, in HTML, with the hash, the Python requirement and the metadata file (PEP 503, 658).
 	a := r.expect(r.get("/repository/py/simple/foo-bar/"), 200)
 	html := string(a.body)
@@ -77,24 +109,18 @@ func TestPyPIHosted(t *testing.T) {
 	}
 	// In JSON (PEP 691), asked as pip asks.
 	j := r.expect(r.get("/repository/py/simple/foo-bar/", "Accept", "application/vnd.pypi.simple.v1+json, application/vnd.pypi.simple.v1+html; q=0.1"), 200)
-	var idx struct {
-		Name  string
-		Files []struct {
-			Filename string
-			URL      string
-			Hashes   map[string]string
-			Yanked   any
-			Core     any `json:"core-metadata"`
-		}
-		Versions []string
-	}
-	if err := json.Unmarshal(j.body, &idx); err != nil || idx.Name != "foo-bar" || len(idx.Files) != 2 || idx.Files[0].Hashes["sha256"] == "" || idx.Versions[0] != "1.0" {
+	idx := &x.idx
+	if err := json.Unmarshal(j.body, idx); err != nil || idx.Name != "foo-bar" || len(idx.Files) != 2 || idx.Files[0].Hashes["sha256"] == "" || idx.Versions[0] != "1.0" {
 		t.Fatalf("the JSON index: %s %v", j.body, err)
 	}
 	// A name that is not normalised is sent to the normalised one.
 	r.expect(r.get("/repository/py/simple/Foo_Bar/"), 200)
+}
+
+func (x *pypiRun) files() {
+	t, r := x.t, x.r
 	// The files, and the metadata file of the wheel.
-	if f := r.expect(r.get("/repository/py/files/foo-bar/Foo_Bar-1.0-py3-none-any.whl"), 200); !bytes.Equal(f.body, whl) {
+	if f := r.expect(r.get("/repository/py/files/foo-bar/Foo_Bar-1.0-py3-none-any.whl"), 200); !bytes.Equal(f.body, x.whl) {
 		t.Fatal("the wheel")
 	}
 	if m := r.expect(r.get("/repository/py/files/foo-bar/Foo_Bar-1.0-py3-none-any.whl.metadata"), 200); !strings.Contains(string(m.body), "Name: Foo-Bar") {
@@ -106,16 +132,20 @@ func TestPyPIHosted(t *testing.T) {
 	if root := r.expect(r.get("/repository/py/simple/"), 200); !strings.Contains(string(root.body), `<a href="foo-bar/">foo-bar</a>`) {
 		t.Fatalf("root: %s", root.body)
 	}
-	// Yank (PEP 592) and lift.
+}
+
+// Yank (PEP 592) and lift.
+func (x *pypiRun) yank() {
+	t, r := x.t, x.r
 	r.expect(r.do("POST", "/repository/py/yank/foo-bar/foo-bar-1.0.tar.gz", strings.NewReader("broken build")), 204)
 	if h := string(r.get("/repository/py/simple/foo-bar/").body); !strings.Contains(h, `data-yanked="broken build"`) {
 		t.Fatalf("yanked: %s", h)
 	}
-	if err := json.Unmarshal(r.get("/repository/py/simple/foo-bar/", "Accept", mimeJSONForTest).body, &idx); err != nil {
+	if err := json.Unmarshal(r.get("/repository/py/simple/foo-bar/", "Accept", mimeJSONForTest).body, &x.idx); err != nil {
 		t.Fatal(err)
 	}
 	yanked := ""
-	for _, f := range idx.Files {
+	for _, f := range x.idx.Files {
 		if s, ok := f.Yanked.(string); ok {
 			yanked = s
 		}
@@ -128,7 +158,11 @@ func TestPyPIHosted(t *testing.T) {
 		t.Fatal("the mark was not lifted")
 	}
 	r.expect(r.do("POST", "/repository/py/yank/foo-bar/none-1.0.tar.gz", nil), 404)
-	// Delete a file: the metadata goes with it.
+}
+
+// Delete a file: the metadata goes with it.
+func (x *pypiRun) deleteAFile() {
+	r := x.r
 	r.expect(r.do("DELETE", "/repository/py/files/foo-bar/Foo_Bar-1.0-py3-none-any.whl", nil), 204)
 	r.expect(r.get("/repository/py/files/foo-bar/Foo_Bar-1.0-py3-none-any.whl.metadata"), 404)
 	r.expect(r.get("/repository/py/simple/nothing/"), 404)
