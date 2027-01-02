@@ -180,58 +180,92 @@ func (o *openRun) deletedIsGone() {
 	}
 }
 
+// downRun is what the steps of TestHsmgateDownIsAnswerableAndNotRepeated share: the stand, the clock and a store that has opened nothing yet.
+type downRun struct {
+	t     *testing.T
+	ctx   context.Context
+	hs    *stand
+	clk   *clock
+	fresh *seal.Store
+}
+
 func TestHsmgateDownIsAnswerableAndNotRepeated(t *testing.T) {
 	db := testutil.DB(t)
-	ctx := context.Background()
 	hs, clk := newStand(), &clock{time.Unix(1_800_000_000, 0)}
-	s, _ := rows(t, hs, db, clk)
-	if err := s.Set(ctx, "ldap", "directory-password", "root"); err != nil {
+	d := &downRun{t: t, ctx: context.Background(), hs: hs, clk: clk}
+	d.sealTwo(db)
+	d.hsmgateGoesDown()
+	d.openValueStays()
+	d.notOpenIsRefused()
+	d.newPasswordNeedsHsmgate()
+	d.refusalOfThePolicy()
+}
+
+func (d *downRun) sealTwo(db meta.DB) {
+	t := d.t
+	s, _ := rows(t, d.hs, db, d.clk)
+	if err := s.Set(d.ctx, "ldap", "directory-password", "root"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Set(ctx, "upstream/hub", "hub-password-1", "root"); err != nil {
+	if err := s.Set(d.ctx, "upstream/hub", "hub-password-1", "root"); err != nil {
 		t.Fatal(err)
 	}
-	fresh := &seal.Store{DB: db, Hsm: &seal.Hsmgate{T: hs, KeyName: "godepot", Now: clk.now}}
-	if v, _, err := fresh.Get(ctx, "ldap"); err != nil || v != "directory-password" { // opened once, now in memory
+	d.fresh = &seal.Store{DB: db, Hsm: &seal.Hsmgate{T: d.hs, KeyName: "godepot", Now: d.clk.now}}
+	if v, _, err := d.fresh.Get(d.ctx, "ldap"); err != nil || v != "directory-password" { // opened once, now in memory
 		t.Fatal(v, err)
 	}
-	hs.set(locked)
-	// what is open goes on working while its row does not change
-	if v, _, err := fresh.Get(ctx, "ldap"); err != nil || v != "directory-password" {
-		t.Fatalf("an open value while hsmgate is down: %q %v", v, err)
+}
+
+func (d *downRun) hsmgateGoesDown() { d.hs.set(locked) }
+
+// openValueStays: what is open goes on working while its row does not change.
+func (d *downRun) openValueStays() {
+	if v, _, err := d.fresh.Get(d.ctx, "ldap"); err != nil || v != "directory-password" {
+		d.t.Fatalf("an open value while hsmgate is down: %q %v", v, err)
 	}
-	// what is not open is refused, and hsmgate is not asked again for the pause
-	_, d0 := hs.calls()
+}
+
+// notOpenIsRefused: what is not open is refused, and hsmgate is not asked again for the pause.
+func (d *downRun) notOpenIsRefused() {
+	t := d.t
+	_, d0 := d.hs.calls()
 	for range 10 {
-		if _, _, err := fresh.Get(ctx, "upstream/hub"); !errors.Is(err, seal.ErrUnavailable) {
+		if _, _, err := d.fresh.Get(d.ctx, "upstream/hub"); !errors.Is(err, seal.ErrUnavailable) {
 			t.Fatalf("a row that was not open, hsmgate down: %v", err)
 		}
 	}
-	if _, d := hs.calls(); d != d0+1 {
-		t.Fatalf("%d calls in the pause, want 1", d-d0)
+	if _, n := d.hs.calls(); n != d0+1 {
+		t.Fatalf("%d calls in the pause, want 1", n-d0)
 	}
-	clk.t = clk.t.Add(4 * time.Second)
-	if _, _, err := fresh.Get(ctx, "upstream/hub"); !errors.Is(err, seal.ErrUnavailable) {
+	d.clk.t = d.clk.t.Add(4 * time.Second)
+	if _, _, err := d.fresh.Get(d.ctx, "upstream/hub"); !errors.Is(err, seal.ErrUnavailable) {
 		t.Fatal(err)
 	}
-	if _, d := hs.calls(); d != d0+2 {
-		t.Fatalf("%d calls after the pause, want 2 in all", d-d0)
+	if _, n := d.hs.calls(); n != d0+2 {
+		t.Fatalf("%d calls after the pause, want 2 in all", n-d0)
 	}
-	// a new password needs hsmgate, and the old one is not kept in its place
-	clk.t = clk.t.Add(4 * time.Second)
-	if err := fresh.Set(ctx, "upstream/hub", "hub-password-2", "root"); !errors.Is(err, seal.ErrUnavailable) {
+}
+
+// newPasswordNeedsHsmgate: a new password needs hsmgate, and the old one is not kept in its place.
+func (d *downRun) newPasswordNeedsHsmgate() {
+	t := d.t
+	d.clk.t = d.clk.t.Add(4 * time.Second)
+	if err := d.fresh.Set(d.ctx, "upstream/hub", "hub-password-2", "root"); !errors.Is(err, seal.ErrUnavailable) {
 		t.Fatalf("Set while hsmgate is down: %v", err)
 	}
-	hs.set(nil)
-	clk.t = clk.t.Add(4 * time.Second)
-	if v, _, err := fresh.Get(ctx, "upstream/hub"); err != nil || v != "hub-password-1" {
+	d.hs.set(nil)
+	d.clk.t = d.clk.t.Add(4 * time.Second)
+	if v, _, err := d.fresh.Get(d.ctx, "upstream/hub"); err != nil || v != "hub-password-1" {
 		t.Fatalf("the old value after a refused Set: %q %v", v, err)
 	}
-	// an error that waiting does not cure is not "unavailable": the key or its policy is wrong
-	hs.set(&client.Error{Status: 403, Messages: []string{"the key does not allow this context"}})
-	clk.t = clk.t.Add(4 * time.Second)
-	if err := fresh.Set(ctx, "upstream/hub", "hub-password-3", "root"); err == nil || errors.Is(err, seal.ErrUnavailable) {
-		t.Fatalf("a refusal of the policy: %v", err)
+}
+
+// refusalOfThePolicy: an error that waiting does not cure is not "unavailable": the key or its policy is wrong.
+func (d *downRun) refusalOfThePolicy() {
+	d.hs.set(&client.Error{Status: 403, Messages: []string{"the key does not allow this context"}})
+	d.clk.t = d.clk.t.Add(4 * time.Second)
+	if err := d.fresh.Set(d.ctx, "upstream/hub", "hub-password-3", "root"); err == nil || errors.Is(err, seal.ErrUnavailable) {
+		d.t.Fatalf("a refusal of the policy: %v", err)
 	}
 }
 
