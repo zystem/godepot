@@ -183,14 +183,22 @@ func TestRawProxyUpstreamDiesInTheBody(t *testing.T) {
 }
 
 // P4, T13: an error of the upstream is never remembered as "not found"; it pauses the upstream for a growing time, and a 429 is paused for the time the upstream names.
+// pauseRun carries what the steps of TestRawProxyErrorsPauseAndAreNeverNotFound share: the false upstream answers what status and retry say.
+type pauseRun struct {
+	t      *testing.T
+	r      *rig
+	f      *fake
+	mu     sync.Mutex
+	status int
+	retry  string
+}
+
 func TestRawProxyErrorsPauseAndAreNeverNotFound(t *testing.T) {
-	status := 500
-	retry := ""
-	var mu sync.Mutex
-	f := newFake(t, func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		s, ra := status, retry
-		mu.Unlock()
+	x := &pauseRun{t: t, status: 500}
+	x.f = newFake(t, func(w http.ResponseWriter, r *http.Request) {
+		x.mu.Lock()
+		s, ra := x.status, x.retry
+		x.mu.Unlock()
 		if s != 200 {
 			if ra != "" {
 				w.Header().Set("Retry-After", ra)
@@ -200,7 +208,16 @@ func TestRawProxyErrorsPauseAndAreNeverNotFound(t *testing.T) {
 		}
 		_, _ = w.Write([]byte("here"))
 	})
-	r := newRig(t, proxyRaw(f, ""))
+	x.r = newRig(t, proxyRaw(x.f, ""))
+	x.firstFailureAndPause()
+	x.pauseGrows()
+	x.wellAgain()
+	x.tooManyRequests()
+	x.longestPause()
+}
+
+func (x *pauseRun) firstFailureAndPause() {
+	t, r, f := x.t, x.r, x.f
 	a := r.do("GET", "/repository/up/f", nil)
 	if a.code != 503 || a.hd.Get("Retry-After") == "" {
 		t.Fatalf("500: %d %v", a.code, a.hd)
@@ -217,7 +234,11 @@ func TestRawProxyErrorsPauseAndAreNeverNotFound(t *testing.T) {
 	if f.count() != 1 {
 		t.Fatalf("a paused upstream was asked: %d", f.count())
 	}
-	// After 6 seconds it is asked again, fails again, and the pause is longer (10 s): at 6 s more it is still paused.
+}
+
+// After 6 seconds it is asked again, fails again, and the pause is longer (10 s): at 6 s more it is still paused.
+func (x *pauseRun) pauseGrows() {
+	t, r, f := x.t, x.r, x.f
 	r.advance(6 * time.Second)
 	r.do("GET", "/repository/up/f", nil)
 	if f.count() != 2 {
@@ -227,17 +248,24 @@ func TestRawProxyErrorsPauseAndAreNeverNotFound(t *testing.T) {
 	if b := r.do("GET", "/repository/up/f", nil); b.code != 503 || f.count() != 2 {
 		t.Fatalf("the second pause is longer than 6 s: %d, %d asks", b.code, f.count())
 	}
-	// Not "not found": when the upstream is well again the file is there.
-	mu.Lock()
-	status = 200
-	mu.Unlock()
+}
+
+// Not "not found": when the upstream is well again the file is there.
+func (x *pauseRun) wellAgain() {
+	r := x.r
+	x.mu.Lock()
+	x.status = 200
+	x.mu.Unlock()
 	r.advance(15 * time.Second)
 	r.expect(r.get("/repository/up/f"), 200)
+}
 
-	// 429 with Retry-After: the pause is what the upstream says, and the client is told it.
-	mu.Lock()
-	status, retry = 429, "120"
-	mu.Unlock()
+// 429 with Retry-After: the pause is what the upstream says, and the client is told it.
+func (x *pauseRun) tooManyRequests() {
+	t, r, f := x.t, x.r, x.f
+	x.mu.Lock()
+	x.status, x.retry = 429, "120"
+	x.mu.Unlock()
 	b := r.do("GET", "/repository/up/g", nil)
 	if b.code != 503 || b.hd.Get("Retry-After") != "120" {
 		t.Fatalf("429: %d, Retry-After %q", b.code, b.hd.Get("Retry-After"))
@@ -247,10 +275,14 @@ func TestRawProxyErrorsPauseAndAreNeverNotFound(t *testing.T) {
 	if c := r.do("GET", "/repository/up/g", nil); c.code != 503 || f.count() != n {
 		t.Fatal("the upstream was asked before the time it named")
 	}
-	// Even a 429 forever is paused for at most 5 minutes.
-	mu.Lock()
-	retry = "86400"
-	mu.Unlock()
+}
+
+// Even a 429 forever is paused for at most 5 minutes.
+func (x *pauseRun) longestPause() {
+	t, r := x.t, x.r
+	x.mu.Lock()
+	x.retry = "86400"
+	x.mu.Unlock()
 	r.advance(30 * time.Second)
 	r.do("GET", "/repository/up/g", nil)
 	rows, _ := r.db.Query(context.Background(), meta.S(`SELECT pause_until FROM upstream_state WHERE repo = 'up'`))
