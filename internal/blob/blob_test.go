@@ -299,75 +299,97 @@ func TestRaceOfPushAndCollect(t *testing.T) {
 //   - collect:found     the blob is chosen, its row is not yet removed: the commit wins (the statement of the collector sees a reference and changes nothing);
 //   - collect:grave     the row is removed, the bytes are not yet: the commit is refused;
 //   - dig:deleted       the bytes are removed too: the commit is refused.
+//
+// raceRun carries what the steps of TestRaceOfHoldAndCollect share.
+type raceRun struct {
+	t             *testing.T
+	r             *rig
+	ctx           context.Context
+	held, refused int
+}
+
 func TestRaceOfHoldAndCollect(t *testing.T) {
-	r := newRig(t)
-	ctx := context.Background()
+	x := &raceRun{t: t, r: newRig(t), ctx: context.Background()}
 	points := []string{"collect:found", "collect:grave", "dig:deleted"}
-	held, refused := 0, 0
 	for i := 0; i < raceN(150); i++ {
-		at := points[i%len(points)]
-		data := []byte("seen " + strconv.Itoa(i))
-		d := digestOf(data)
-		if err := r.push("asset:old", data); err != nil {
+		x.round(i, points[i%len(points)])
+	}
+	t.Logf("held %d times, refused %d times", x.held, x.refused)
+	if x.held == 0 || x.refused == 0 {
+		t.Errorf("the race was always won by one side (held %d, refused %d): the test proves nothing", x.held, x.refused)
+	}
+	x.r.sound()
+	x.r.settle()
+	x.r.empty()
+}
+
+func (x *raceRun) round(i int, at string) {
+	t, r := x.t, x.r
+	data := []byte("seen " + strconv.Itoa(i))
+	d := digestOf(data)
+	if err := r.push("asset:old", data); err != nil {
+		t.Fatal(err)
+	}
+	r.drop("asset:old")
+	r.pass(2 * time.Hour)
+	holdErr := x.race(at, d)
+	x.judge(i, at, data, d, holdErr)
+}
+
+// race has the collector stop at the point and the hold commit there, and gives what the hold got.
+func (x *raceRun) race(at, d string) error {
+	t, r, ctx := x.t, x.r, x.ctx
+	var once sync.Once
+	reached, committed := make(chan struct{}), make(chan struct{})
+	r.l.CrashAt = func(p string) {
+		if p == at {
+			once.Do(func() { close(reached); <-committed })
+		}
+	}
+	var wg sync.WaitGroup
+	var holdErr, collectErr error
+	wg.Add(2)
+	go func() { defer wg.Done(); _, collectErr = r.l.Collect(ctx, 100) }()
+	go func() {
+		defer wg.Done()
+		defer close(committed)
+		select {
+		case <-reached:
+			_, holdErr = r.db.Exec(ctx, r.l.Hold("asset:new", d)...)
+		case <-time.After(time.Minute):
+			holdErr = errors.New("the collector never reached " + at)
+		}
+	}()
+	wg.Wait()
+	if collectErr != nil {
+		t.Fatal(collectErr)
+	}
+	return holdErr
+}
+
+func (x *raceRun) judge(i int, at string, data []byte, d string, holdErr error) {
+	t, r, ctx := x.t, x.r, x.ctx
+	why, isRefusal := meta.RefusedBy(holdErr)
+	switch {
+	case holdErr == nil && at == "collect:found":
+		x.held++
+		if got, err := r.read(d); err != nil || !bytes.Equal(got, data) {
+			t.Fatalf("round %d (%s): the blob was held and cannot be read: %v", i, at, err)
+		}
+		r.drop("asset:new")
+		// The blob that won stays until its grace time; take it away now, or the next round's collector meets it first and stops at its point with the wrong blob.
+		r.pass(3 * time.Hour)
+		if _, err := r.l.Collect(ctx, 100); err != nil {
 			t.Fatal(err)
 		}
-		r.drop("asset:old")
-		r.pass(2 * time.Hour)
-
-		var once sync.Once
-		reached, committed := make(chan struct{}), make(chan struct{})
-		r.l.CrashAt = func(p string) {
-			if p == at {
-				once.Do(func() { close(reached); <-committed })
-			}
+	case isRefusal && why == blob.WhyBlobNotLive && at != "collect:found":
+		x.refused++
+		if n := r.count(`SELECT COUNT(*) FROM refs WHERE owner = 'asset:new'`); n != 0 {
+			t.Fatalf("round %d (%s): a refused hold left a reference", i, at)
 		}
-		var wg sync.WaitGroup
-		var holdErr, collectErr error
-		wg.Add(2)
-		go func() { defer wg.Done(); _, collectErr = r.l.Collect(ctx, 100) }()
-		go func() {
-			defer wg.Done()
-			defer close(committed)
-			select {
-			case <-reached:
-				_, holdErr = r.db.Exec(ctx, r.l.Hold("asset:new", d)...)
-			case <-time.After(time.Minute):
-				holdErr = errors.New("the collector never reached " + at)
-			}
-		}()
-		wg.Wait()
-		if collectErr != nil {
-			t.Fatal(collectErr)
-		}
-		why, isRefusal := meta.RefusedBy(holdErr)
-		switch {
-		case holdErr == nil && at == "collect:found":
-			held++
-			if got, err := r.read(d); err != nil || !bytes.Equal(got, data) {
-				t.Fatalf("round %d (%s): the blob was held and cannot be read: %v", i, at, err)
-			}
-			r.drop("asset:new")
-			// The blob that won stays until its grace time; take it away now, or the next round's collector meets it first and stops at its point with the wrong blob.
-			r.pass(3 * time.Hour)
-			if _, err := r.l.Collect(ctx, 100); err != nil {
-				t.Fatal(err)
-			}
-		case isRefusal && why == blob.WhyBlobNotLive && at != "collect:found":
-			refused++
-			if n := r.count(`SELECT COUNT(*) FROM refs WHERE owner = 'asset:new'`); n != 0 {
-				t.Fatalf("round %d (%s): a refused hold left a reference", i, at)
-			}
-		default:
-			t.Fatalf("round %d (%s): the commit gave %v; at that point it must %s", i, at, holdErr, map[bool]string{true: "win", false: "be refused"}[at == "collect:found"])
-		}
+	default:
+		t.Fatalf("round %d (%s): the commit gave %v; at that point it must %s", i, at, holdErr, map[bool]string{true: "win", false: "be refused"}[at == "collect:found"])
 	}
-	t.Logf("held %d times, refused %d times", held, refused)
-	if held == 0 || refused == 0 {
-		t.Errorf("the race was always won by one side (held %d, refused %d): the test proves nothing", held, refused)
-	}
-	r.sound()
-	r.settle()
-	r.empty()
 }
 
 // Many pushes of the same bytes at once: one blob, every push succeeds, the bytes are right.

@@ -352,13 +352,30 @@ func TestPathsAreChecked(t *testing.T) {
 	}
 }
 
+// accessRun carries what the steps of TestAccess share.
+type accessRun struct {
+	t      *testing.T
+	r      *rig
+	ctx    context.Context
+	narrow string // a token of ci-build for files/releases/**
+	reader string // a token of the account reader
+}
+
 func TestAccess(t *testing.T) {
 	r := newRig(t)
-	ctx := context.Background()
-	narrow := r.token("ci-build", time.Hour, auth.Grant{Repositories: []string{"files"}, Paths: []string{"releases/**"}, Actions: []string{auth.Read, auth.Write}})
-	reader := r.token("reader", time.Hour, auth.Grant{Repositories: []string{"*"}, Actions: []string{auth.Read}})
-	r.want(201, "PUT", "/repository/files/releases/x", narrow, "x")
+	x := &accessRun{t: t, r: r, ctx: context.Background()}
+	x.narrow = r.token("ci-build", time.Hour, auth.Grant{Repositories: []string{"files"}, Paths: []string{"releases/**"}, Actions: []string{auth.Read, auth.Write}})
+	x.reader = r.token("reader", time.Hour, auth.Grant{Repositories: []string{"*"}, Actions: []string{auth.Read}})
+	r.want(201, "PUT", "/repository/files/releases/x", x.narrow, "x")
+	x.noTokenAndBadToken()
+	x.outOfScope()
+	x.readAndAnonymous()
+	x.basicAuthentication()
+	x.unknownAndDisabled()
+}
 
+func (x *accessRun) noTokenAndBadToken() {
+	t, r := x.t, x.r
 	// no token: 401 that asks for one
 	h, _ := r.want(401, "GET", "/repository/files/releases/x", "", "")
 	if !strings.Contains(h.Get("Www-Authenticate"), "Basic") {
@@ -370,15 +387,19 @@ func TestAccess(t *testing.T) {
 	if rows := r.auditRows("auth"); len(rows) != 2 || rows[0].Result != audit.Refused {
 		t.Fatalf("%+v", rows)
 	}
-	// a token out of scope: 403, audited with who it was
+}
+
+// a token out of scope: 403, audited with who it was
+func (x *accessRun) outOfScope() {
+	t, r, narrow, reader := x.t, x.r, x.narrow, x.reader
 	r.want(403, "PUT", "/repository/files/other/x", narrow, "x")
 	r.want(403, "DELETE", "/repository/files/releases/x", narrow, "")
 	r.want(403, "PUT", "/repository/files/releases/y", reader, "x")
 	r.want(403, "PUT", "/repository/public/x", narrow, "x")
 	rows := r.auditRows("write")
 	found := false
-	for _, x := range rows {
-		if x.Actor == "reader" && x.Result == audit.Refused && x.Path == "releases/y" && x.Repo == "files" && x.Token != "" {
+	for _, row := range rows {
+		if row.Actor == "reader" && row.Result == audit.Refused && row.Path == "releases/y" && row.Repo == "files" && row.Token != "" {
 			found = true
 		}
 	}
@@ -388,6 +409,10 @@ func TestAccess(t *testing.T) {
 	if r.refuse.Value("forbidden") < 4 || r.refuse.Value("unauthenticated") < 3 {
 		t.Fatalf("the refusals are not counted: %d %d", r.refuse.Value("forbidden"), r.refuse.Value("unauthenticated"))
 	}
+}
+
+func (x *accessRun) readAndAnonymous() {
+	t, r, reader := x.t, x.r, x.reader
 	// a reader may read; the account decides, the token only narrows
 	r.want(200, "GET", "/repository/files/releases/x", reader, "")
 	wide := r.token("reader", time.Hour, auth.Grant{Repositories: []string{"*"}, Actions: []string{auth.Admin}})
@@ -399,9 +424,13 @@ func TestAccess(t *testing.T) {
 		t.Fatalf("%q", b)
 	}
 	r.want(401, "PUT", "/repository/public/readme2", "", "x")
-	// basic authentication with the token as the password, any name
+}
+
+// basic authentication with the token as the password, any name
+func (x *accessRun) basicAuthentication() {
+	t, r := x.t, x.r
 	req, _ := http.NewRequest("GET", r.ts.URL+"/repository/files/releases/x", nil)
-	req.SetBasicAuth("whatever", reader)
+	req.SetBasicAuth("whatever", x.reader)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil || resp.StatusCode != 200 {
 		t.Fatalf("basic: %v %v", resp, err)
@@ -412,13 +441,17 @@ func TestAccess(t *testing.T) {
 		t.Fatalf("a scheme that is not known: %d", resp.StatusCode)
 	}
 	_ = resp.Body.Close()
+}
+
+func (x *accessRun) unknownAndDisabled() {
+	t, r := x.t, x.r
 	// an unknown repository, a format with no door
 	r.want(404, "GET", "/repository/nothing/x", r.admin, "")
 	// an account that is disabled loses every token at once
-	if err := r.auth.SetDisabled(ctx, "reader", true); err != nil {
+	if err := r.auth.SetDisabled(x.ctx, "reader", true); err != nil {
 		t.Fatal(err)
 	}
-	r.want(401, "GET", "/repository/files/releases/x", reader, "")
+	r.want(401, "GET", "/repository/files/releases/x", x.reader, "")
 }
 
 func TestQuota(t *testing.T) {

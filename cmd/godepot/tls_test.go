@@ -58,44 +58,68 @@ func client(roots *x509.CertPool, maxVersion uint16) *http.Client {
 		TLSClientConfig: &tls.Config{RootCAs: roots, MaxVersion: maxVersion}}} //nolint:gosec // the test of an old version
 }
 
+// certRun carries what the steps of TestCertificateIsReadAgain share.
+type certRun struct {
+	t                 *testing.T
+	certFile, keyFile string
+	logged            strings.Builder
+	ln                net.Listener
+	s                 *http.Server
+	done              chan error
+	url               string
+	first             *x509.CertPool
+}
+
 func TestCertificateIsReadAgain(t *testing.T) {
 	dir := t.TempDir()
-	certFile, keyFile := filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key")
-	if _, err := newCertificate(certFile, keyFile, slog.Default()); err == nil {
+	x := &certRun{t: t, certFile: filepath.Join(dir, "tls.crt"), keyFile: filepath.Join(dir, "tls.key")}
+	if _, err := newCertificate(x.certFile, x.keyFile, slog.Default()); err == nil {
 		t.Fatal("no files, no error")
 	}
-	first := writePair(t, certFile, keyFile, time.Now().Add(24*time.Hour))
-	var logged strings.Builder
-	c, err := newCertificate(certFile, keyFile, slog.New(slog.NewTextHandler(&logged, nil)))
+	x.start()
+	defer func() { _ = x.s.Close(); ended(t, x.done) }()
+	x.firstCertificate()
+	x.halfARenewal()
+	x.newCertificate()
+}
+
+func (x *certRun) start() {
+	t := x.t
+	x.first = writePair(t, x.certFile, x.keyFile, time.Now().Add(24*time.Hour))
+	c, err := newCertificate(x.certFile, x.keyFile, slog.New(slog.NewTextHandler(&x.logged, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	c.every = 0
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	x.ln, err = net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &http.Server{Handler: http.HandlerFunc(healthz), ReadHeaderTimeout: time.Second}
-	done := make(chan error, 1)
-	go func() { done <- serveOn(s, ln, c) }()
-	defer func() { _ = s.Close(); ended(t, done) }()
-	url := "https://" + ln.Addr().String()
-	get := func(roots *x509.CertPool) (string, error) {
-		resp, err := client(roots, 0).Get(url)
-		if err != nil {
-			return "", err
-		}
-		defer func() { _ = resp.Body.Close() }() // read side: a failed close loses nothing
-		b, err := io.ReadAll(resp.Body)
-		return resp.Proto + " " + string(b), err
+	x.s = &http.Server{Handler: http.HandlerFunc(healthz), ReadHeaderTimeout: time.Second}
+	x.done = make(chan error, 1)
+	go func() { x.done <- serveOn(x.s, x.ln, c) }()
+	x.url = "https://" + x.ln.Addr().String()
+}
+
+func (x *certRun) get(roots *x509.CertPool) (string, error) {
+	resp, err := client(roots, 0).Get(x.url)
+	if err != nil {
+		return "", err
 	}
-	if got, err := get(first); err != nil || got != "HTTP/1.1 ok\n" {
+	defer func() { _ = resp.Body.Close() }() // read side: a failed close loses nothing
+	b, err := io.ReadAll(resp.Body)
+	return resp.Proto + " " + string(b), err
+}
+
+func (x *certRun) firstCertificate() {
+	t := x.t
+	if got, err := x.get(x.first); err != nil || got != "HTTP/1.1 ok\n" {
 		t.Fatalf("the first certificate: %q %v", got, err)
 	}
-	if _, err := client(first, tls.VersionTLS11).Get(url); err == nil {
+	if _, err := client(x.first, tls.VersionTLS11).Get(x.url); err == nil {
 		t.Fatal("TLS 1.1 was taken")
 	}
-	resp, err := http.Get("http://" + ln.Addr().String()) // a client that speaks plain HTTP to the port
+	resp, err := http.Get("http://" + x.ln.Addr().String()) // a client that speaks plain HTTP to the port
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,24 +127,31 @@ func TestCertificateIsReadAgain(t *testing.T) {
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("plain HTTP to the HTTPS port: %s", resp.Status)
 	}
+}
 
-	// half a renewal: the key does not fit, so the certificate in use stays
-	if err := os.WriteFile(keyFile, []byte("half"), 0o600); err != nil {
+// half a renewal: the key does not fit, so the certificate in use stays
+func (x *certRun) halfARenewal() {
+	t := x.t
+	if err := os.WriteFile(x.keyFile, []byte("half"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for range 3 {
-		if _, err := get(first); err != nil {
+		if _, err := x.get(x.first); err != nil {
 			t.Fatalf("a bad key took the service down: %v", err)
 		}
 	}
-	if n := strings.Count(logged.String(), "cannot be used"); n != 1 {
-		t.Fatalf("logged %d times: %s", n, logged.String())
+	if n := strings.Count(x.logged.String(), "cannot be used"); n != 1 {
+		t.Fatalf("logged %d times: %s", n, x.logged.String())
 	}
-	second := writePair(t, certFile, keyFile, time.Now().Add(48*time.Hour))
-	if got, err := get(second); err != nil || got != "HTTP/1.1 ok\n" {
+}
+
+func (x *certRun) newCertificate() {
+	t := x.t
+	second := writePair(t, x.certFile, x.keyFile, time.Now().Add(48*time.Hour))
+	if got, err := x.get(second); err != nil || got != "HTTP/1.1 ok\n" {
 		t.Fatalf("the new certificate: %q %v", got, err)
 	}
-	if _, err := get(first); err == nil {
+	if _, err := x.get(x.first); err == nil {
 		t.Fatal("the old certificate is still served")
 	}
 }
