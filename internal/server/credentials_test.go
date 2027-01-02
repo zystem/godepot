@@ -24,10 +24,30 @@ func (r *rig) sealed() *seal.Store {
 	return r.srv.Secrets
 }
 
+// credsRun is what the steps of TestCredentialsByTheAPI share: the rig, the store of secrets and the repositories whose credentials changed.
+type credsRun struct {
+	t       *testing.T
+	r       *rig
+	store   *seal.Store
+	changed []string
+}
+
+const credsPassword = "the password of the hub"
+
 func TestCredentialsByTheAPI(t *testing.T) {
-	r := newRig(t)
+	c := &credsRun{t: t, r: newRig(t)}
+	c.setUp()
+	c.refusals()
+	c.putAndList()
+	c.namesAndBodiesRefused()
+	c.deleteAndAudit()
+	c.anotherKeyWritesNothing()
+}
+
+func (c *credsRun) setUp() {
+	t, r := c.t, c.r
 	r.want(404, "GET", "/api/v1/credentials", r.admin, "") // a server with no store of secrets
-	store := r.sealed()
+	c.store = r.sealed()
 	set, err := settings.Parse(strings.NewReader(`{"repositories": [
 	  {"name": "hub", "format": "raw", "kind": "proxy", "upstream": {"url": "https://x.example", "username": "bot"}},
 	  {"name": "env", "format": "raw", "kind": "proxy", "upstream": {"url": "https://x.example", "token_env": "SOME_TOKEN"}},
@@ -36,10 +56,12 @@ func TestCredentialsByTheAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.srv.Settings.Store(set)
-	var changed []string
-	r.srv.CredentialChanged = func(repo string) { changed = append(changed, repo) }
+	r.srv.CredentialChanged = func(repo string) { c.changed = append(c.changed, repo) }
+}
 
-	const pw = "the password of the hub"
+func (c *credsRun) refusals() {
+	r := c.r
+	const pw = credsPassword
 	reader := r.token("reader", time.Hour, auth.Grant{Repositories: []string{"*"}, Actions: []string{auth.Read}})
 	for _, c := range []struct{ method, path string }{{"GET", "/api/v1/credentials"}, {"PUT", "/api/v1/credentials/upstream/hub"}, {"DELETE", "/api/v1/credentials/upstream/hub"}} {
 		r.want(403, c.method, c.path, reader, pw)
@@ -47,46 +69,64 @@ func TestCredentialsByTheAPI(t *testing.T) {
 	}
 	r.want(405, "POST", "/api/v1/credentials", r.admin, "")
 	r.want(405, "GET", "/api/v1/credentials/upstream/hub", r.admin, "") // a secret is never told back
+}
+
+func (c *credsRun) putAndList() {
+	t, r := c.t, c.r
+	const pw = credsPassword
 	r.want(204, "PUT", "/api/v1/credentials/upstream/hub", r.admin, pw+"\r\n")
-	if v, _, err := store.Get(context.Background(), "upstream/hub"); err != nil || v != pw {
+	if v, _, err := c.store.Get(context.Background(), "upstream/hub"); err != nil || v != pw {
 		t.Fatal(v, err)
 	}
 	_, b := r.want(200, "GET", "/api/v1/credentials", r.admin, "")
 	if !strings.Contains(string(b), `"name":"upstream/hub","set_by":"root"`) || strings.Contains(string(b), pw) {
 		t.Fatalf("%s", b)
 	}
+}
+
+func (c *credsRun) namesAndBodiesRefused() {
+	t, r := c.t, c.r
+	const pw = credsPassword
 	for _, name := range []string{"upstream/files", "upstream/none", "ldap", "other", "upstream/hub/more"} {
 		r.want(404, "PUT", "/api/v1/credentials/"+name, r.admin, pw)
 	}
-	_, b = r.want(409, "PUT", "/api/v1/credentials/upstream/env", r.admin, pw)
+	_, b := r.want(409, "PUT", "/api/v1/credentials/upstream/env", r.admin, pw)
 	if !strings.Contains(string(b), "SOME_TOKEN") {
 		t.Fatalf("%s", b)
 	}
 	for _, body := range []string{"", "\n", "two\nlines", strings.Repeat("x", 8<<10+1)} {
 		r.want(400, "PUT", "/api/v1/credentials/upstream/hub", r.admin, body)
 	}
+}
+
+func (c *credsRun) deleteAndAudit() {
+	t, r := c.t, c.r
+	const pw = credsPassword
 	r.want(204, "DELETE", "/api/v1/credentials/upstream/hub", r.admin, "")
-	if _, found, err := store.Get(context.Background(), "upstream/hub"); err != nil || found {
+	if _, found, err := c.store.Get(context.Background(), "upstream/hub"); err != nil || found {
 		t.Fatal(found, err)
 	}
-	if fmt.Sprint(changed) != "[hub hub]" {
-		t.Fatal(changed)
+	if fmt.Sprint(c.changed) != "[hub hub]" {
+		t.Fatal(c.changed)
 	}
-	_, b = r.want(200, "GET", "/api/v1/audit?action=credential.set", r.admin, "")
+	_, b := r.want(200, "GET", "/api/v1/audit?action=credential.set", r.admin, "")
 	if !strings.Contains(string(b), "upstream/hub") || strings.Contains(string(b)+r.log.String(), pw) {
 		t.Fatalf("%s", b)
 	}
+}
 
-	// a replica whose key is not the one of the database any more writes nothing
+// anotherKeyWritesNothing: a replica whose key is not the one of the database any more writes nothing.
+func (c *credsRun) anotherKeyWritesNothing() {
+	t, r := c.t, c.r
 	next, _, err := seal.MakeKey(filepath.Join(t.TempDir(), "next"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	other := &seal.Store{DB: store.DB, Key: store.Key, Now: store.Now}
+	other := &seal.Store{DB: c.store.DB, Key: c.store.Key, Now: c.store.Now}
 	if _, err := other.Reseal(context.Background(), next); err != nil {
 		t.Fatal(err)
 	}
-	r.want(503, "PUT", "/api/v1/credentials/upstream/hub", r.admin, pw)
+	r.want(503, "PUT", "/api/v1/credentials/upstream/hub", r.admin, credsPassword)
 }
 
 // The password of the directory's service account given with the API, when the settings name no variable.

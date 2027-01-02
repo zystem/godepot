@@ -483,6 +483,13 @@ func TestNPMGroup(t *testing.T) {
 func init() { auth.Rounds = 1000 }
 
 // npm login: the password for a token, as `npm login` does it.
+// loginRun is what the steps of TestNPMLogin share: the rig and the token that the login gave.
+type loginRun struct {
+	t     *testing.T
+	r     *rig
+	token string
+}
+
 func TestNPMLogin(t *testing.T) {
 	r := newRig(t, repos(`{"name": "npm", "format": "npm", "kind": "hosted"}`))
 	if err := r.auth.CreateAccount(context.Background(), "dev", "user", false); err != nil {
@@ -491,52 +498,73 @@ func TestNPMLogin(t *testing.T) {
 	if err := r.auth.SetPassword(context.Background(), "dev", "dev has a password"); err != nil {
 		t.Fatal(err)
 	}
-	login := func(user, body string) reply {
-		req, _ := http.NewRequest("PUT", r.ts.URL+"/repository/npm/-/user/org.couchdb.user:"+user, strings.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
-		resp, err := http.DefaultClient.Do(req) // no token: npm has none yet
-		if err != nil {
-			t.Fatal(err)
-		}
-		b, _ := io.ReadAll(resp.Body)
-		_ = resp.Body.Close()
-		return reply{code: resp.StatusCode, hd: resp.Header, body: b}
+	l := &loginRun{t: t, r: r}
+	l.gives()
+	l.tokenIsNotMoreThanItsAccount()
+	l.refused()
+	l.locks()
+}
+
+func (l *loginRun) login(user, body string) reply {
+	t := l.t
+	req, _ := http.NewRequest("PUT", l.r.ts.URL+"/repository/npm/-/user/org.couchdb.user:"+user, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req) // no token: npm has none yet
+	if err != nil {
+		t.Fatal(err)
 	}
-	a := login("dev", `{"name": "dev", "password": "dev has a password"}`)
+	b, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	return reply{code: resp.StatusCode, hd: resp.Header, body: b}
+}
+
+func (l *loginRun) gives() {
+	a := l.login("dev", `{"name": "dev", "password": "dev has a password"}`)
 	var out struct {
 		OK    bool
 		Token string
 	}
 	if a.code != 201 || json.Unmarshal(a.body, &out) != nil || !out.OK || !strings.HasPrefix(out.Token, "gd_") {
-		t.Fatalf("login: %d %s", a.code, a.body)
+		l.t.Fatalf("login: %d %s", a.code, a.body)
 	}
-	// The token works as npm uses it: a bearer token. It may write (publish) and read, and has no admin.
+	l.token = out.Token
+}
+
+// tokenIsNotMoreThanItsAccount: the token works as npm uses it (a bearer token), but the account has no grant in these settings (grants is empty), so the publish is refused.
+func (l *loginRun) tokenIsNotMoreThanItsAccount() {
+	t := l.t
 	pub := publishBody("login-pkg", "1.0.0", "latest", tgz("login-pkg", "1.0.0", nil), nil)
-	req, _ := http.NewRequest("PUT", r.ts.URL+"/repository/npm/login-pkg", bytes.NewReader(pub))
-	req.Header.Set("Authorization", "Bearer "+out.Token)
+	req, _ := http.NewRequest("PUT", l.r.ts.URL+"/repository/npm/login-pkg", bytes.NewReader(pub))
+	req.Header.Set("Authorization", "Bearer "+l.token)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	_ = resp.Body.Close()
-	// The account has no grant in these settings (grants is empty), so the publish is refused: the token is not more than its account.
 	if resp.StatusCode != 403 {
 		t.Fatalf("a token of an account with no grant: %d", resp.StatusCode)
 	}
-	if w := login("dev", `{"name": "dev", "password": "wrong password here"}`); w.code != 401 {
+}
+
+func (l *loginRun) refused() {
+	t := l.t
+	if w := l.login("dev", `{"name": "dev", "password": "wrong password here"}`); w.code != 401 {
 		t.Fatalf("wrong password: %d %s", w.code, w.body)
 	}
-	if w := login("dev", `{"name": "other", "password": "dev has a password"}`); w.code != 400 {
+	if w := l.login("dev", `{"name": "other", "password": "dev has a password"}`); w.code != 400 {
 		t.Fatalf("a name that is not the address's: %d", w.code)
 	}
-	if w := login("nobody", `{"name": "nobody", "password": "no such account at all"}`); w.code != 401 {
+	if w := l.login("nobody", `{"name": "nobody", "password": "no such account at all"}`); w.code != 401 {
 		t.Fatalf("no account: %d", w.code)
 	}
+}
+
+func (l *loginRun) locks() {
 	for i := 0; i < auth.LockAfter; i++ {
-		login("dev", `{"name": "dev", "password": "wrong password here"}`)
+		l.login("dev", `{"name": "dev", "password": "wrong password here"}`)
 	}
-	if w := login("dev", `{"name": "dev", "password": "dev has a password"}`); w.code != 429 || w.hd.Get("Retry-After") == "" {
-		t.Fatalf("a locked account: %d", w.code)
+	if w := l.login("dev", `{"name": "dev", "password": "dev has a password"}`); w.code != 429 || w.hd.Get("Retry-After") == "" {
+		l.t.Fatalf("a locked account: %d", w.code)
 	}
 }
 

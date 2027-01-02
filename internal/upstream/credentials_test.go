@@ -13,49 +13,76 @@ import (
 )
 
 // The credentials of an upstream come from the variable or from the file of NAME_FILE, and a new one in the file makes a new client.
-func TestCredentialsFromFiles(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "secret")
-	write := func(s string) {
-		if err := os.WriteFile(file, []byte(s), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Setenv("TEST_UP_PASSWORD_FILE", file)
-	t.Setenv("TEST_UP_TOKEN", "a-token")
-	pool := &Pool{}
-	repo := &settings.Repo{Name: "hub", Upstream: &settings.Upstream{URL: "https://upstream.example", Username: "bot", PasswordEnv: "TEST_UP_PASSWORD"}}
+// filesRun is what the steps of TestCredentialsFromFiles share: the file of the secret, the pool, the repository and the client last made.
+type filesRun struct {
+	t    *testing.T
+	file string
+	pool *Pool
+	repo *settings.Repo
+	a    *Client
+}
 
-	write("first\n")
-	a, err := pool.Client(repo)
+func TestCredentialsFromFiles(t *testing.T) {
+	f := &filesRun{t: t, file: filepath.Join(t.TempDir(), "secret")}
+	t.Setenv("TEST_UP_PASSWORD_FILE", f.file)
+	t.Setenv("TEST_UP_TOKEN", "a-token")
+	f.pool = &Pool{}
+	f.repo = &settings.Repo{Name: "hub", Upstream: &settings.Upstream{URL: "https://upstream.example", Username: "bot", PasswordEnv: "TEST_UP_PASSWORD"}}
+	f.firstPassword()
+	f.newPasswordMakesNewClient()
+	f.errors()
+	f.token()
+}
+
+func (f *filesRun) write(s string) {
+	if err := os.WriteFile(f.file, []byte(s), 0o600); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *filesRun) firstPassword() {
+	t := f.t
+	f.write("first\n")
+	a, err := f.pool.Client(f.repo)
 	if err != nil || a.user != "bot" || a.pass != "first" {
 		t.Fatal(a, err)
 	}
-	if b, err := pool.Client(repo); err != nil || b != a {
+	f.a = a
+	if b, err := f.pool.Client(f.repo); err != nil || b != a {
 		t.Fatal("a new client for the same password", err)
 	}
-	write("second\n")
-	b, err := pool.Client(repo)
-	if err != nil || b == a || b.pass != "second" {
-		t.Fatal("the new password of the file was not taken", err)
+}
+
+func (f *filesRun) newPasswordMakesNewClient() {
+	f.write("second\n")
+	b, err := f.pool.Client(f.repo)
+	if err != nil || b == f.a || b.pass != "second" {
+		f.t.Fatal("the new password of the file was not taken", err)
 	}
+}
+
+func (f *filesRun) errors() {
+	t := f.t
 	// in this order: each case builds on the one before
 	for _, c := range []struct {
 		want   string
 		change func()
 	}{
-		{"is not set", func() { write("\n") }},
-		{"password_env", func() { _ = os.Remove(file) }},
+		{"is not set", func() { f.write("\n") }},
+		{"password_env", func() { _ = os.Remove(f.file) }},
 		{"both set", func() { t.Setenv("TEST_UP_PASSWORD", "x") }},
 	} {
 		c.change()
-		if _, err := pool.Client(repo); err == nil || !strings.Contains(err.Error(), c.want) {
+		if _, err := f.pool.Client(f.repo); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Fatalf("want an error with %q: %v", c.want, err)
 		}
 	}
+}
 
-	c, err := pool.Client(&settings.Repo{Name: "other", Upstream: &settings.Upstream{URL: "https://upstream.example", TokenEnv: "TEST_UP_TOKEN"}})
+func (f *filesRun) token() {
+	c, err := f.pool.Client(&settings.Repo{Name: "other", Upstream: &settings.Upstream{URL: "https://upstream.example", TokenEnv: "TEST_UP_TOKEN"}})
 	if err != nil || c.token != "a-token" || c.pass != "" {
-		t.Fatal(c, err)
+		f.t.Fatal(c, err)
 	}
 }
 

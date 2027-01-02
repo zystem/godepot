@@ -35,8 +35,30 @@ func anotherCertificate(t *testing.T, until time.Time) string {
 }
 
 // An admin gives godepot the certificate to trust: no file on the machine, and a server's own self-signed one is taken.
+// caRun is what the steps of TestATrustedCertificateGivenThroughTheAPI share: the rig, the certificate of the directory as text and its fingerprint.
+type caRun struct {
+	t           *testing.T
+	r           *rig
+	text        []byte
+	fingerprint string
+}
+
+const caPassword = "alice's directory password"
+
 func TestATrustedCertificateGivenThroughTheAPI(t *testing.T) {
 	r := newRig(t)
+	c := &caRun{t: t, r: r}
+	c.setUp()
+	c.nothingTrustsYet()
+	c.onlyAnAdminMayTouchIt()
+	c.badBodiesRefused()
+	c.setAndRead()
+	c.replacedNotAddedTo()
+	c.auditOfIt()
+}
+
+func (c *caRun) setUp() {
+	t, r := c.t, c.r
 	d := r.directoryOf(testutil.NewSelfSigned(t), "5m")
 	set := *r.srv.Settings.Load()
 	l := *set.LDAP
@@ -47,32 +69,42 @@ func TestATrustedCertificateGivenThroughTheAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	c.text = text
 	block, _ := pem.Decode(text)
 	sum := sha256.Sum256(block.Bytes)
-	fingerprint := hex.EncodeToString(sum[:])
-	login := func(pw string, want int) {
-		t.Helper()
-		r.want(want, "POST", "/api/v1/login", "", fmt.Sprintf(`{"account": "alice", "password": %q}`, pw))
-	}
-	const pw = "alice's directory password"
-	login(pw, 503) // nothing trusts the certificate yet
-	why := func() string {
-		_, b := r.want(200, "GET", "/api/v1/audit?action=directory&limit=100", r.admin, "")
-		return string(b)
-	}
-	if got := why(); !strings.Contains(got, `"actor":"alice"`) || !strings.Contains(got, "certificate") {
+	c.fingerprint = hex.EncodeToString(sum[:])
+}
+
+func (c *caRun) login(pw string, want int) {
+	c.t.Helper()
+	c.r.want(want, "POST", "/api/v1/login", "", fmt.Sprintf(`{"account": "alice", "password": %q}`, pw))
+}
+
+func (c *caRun) nothingTrustsYet() {
+	t, r := c.t, c.r
+	c.login(caPassword, 503) // nothing trusts the certificate yet
+	_, b := r.want(200, "GET", "/api/v1/audit?action=directory&limit=100", r.admin, "")
+	if got := string(b); !strings.Contains(got, `"actor":"alice"`) || !strings.Contains(got, "certificate") {
 		t.Fatalf("the reason is not in the audit log: %s", got)
 	}
+}
 
+func (c *caRun) onlyAnAdminMayTouchIt() {
+	t, r := c.t, c.r
 	if _, b := r.want(200, "GET", "/api/v1/ldap/ca", r.admin, ""); !strings.Contains(string(b), `"certificates":[]`) {
 		t.Fatalf("%s", b)
 	}
 	reader := r.token("reader", time.Hour, auth.Grant{Repositories: []string{"*"}, Actions: []string{auth.Read, auth.Admin}})
 	for _, method := range []string{"GET", "PUT", "DELETE"} {
-		r.want(403, method, "/api/v1/ldap/ca", reader, string(text))
-		r.want(401, method, "/api/v1/ldap/ca", "", string(text))
+		r.want(403, method, "/api/v1/ldap/ca", reader, string(c.text))
+		r.want(401, method, "/api/v1/ldap/ca", "", string(c.text))
 	}
-	r.want(405, "POST", "/api/v1/ldap/ca", r.admin, string(text))
+	r.want(405, "POST", "/api/v1/ldap/ca", r.admin, string(c.text))
+}
+
+func (c *caRun) badBodiesRefused() {
+	t, r := c.t, c.r
+	text := c.text
 	key := "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n"
 	for name, body := range map[string]string{
 		"nothing":            "",
@@ -88,28 +120,36 @@ func TestATrustedCertificateGivenThroughTheAPI(t *testing.T) {
 			t.Errorf("%s: %d", name, code)
 		}
 	}
-	login(pw, 503)
+	c.login(caPassword, 503)
+}
 
-	_, b := r.want(200, "PUT", "/api/v1/ldap/ca", r.admin, "subject=what openssl writes\n"+string(text))
-	if !strings.Contains(string(b), fingerprint) || !strings.Contains(string(b), "CN=dc.test") {
+func (c *caRun) setAndRead() {
+	t, r := c.t, c.r
+	_, b := r.want(200, "PUT", "/api/v1/ldap/ca", r.admin, "subject=what openssl writes\n"+string(c.text))
+	if !strings.Contains(string(b), c.fingerprint) || !strings.Contains(string(b), "CN=dc.test") {
 		t.Fatalf("%s", b)
 	}
-	login(pw, 201)
+	c.login(caPassword, 201)
 	_, b = r.want(200, "GET", "/api/v1/ldap/ca", r.admin, "")
-	if !strings.Contains(string(b), fingerprint) || !strings.Contains(string(b), `"set_by":"root"`) || strings.Contains(string(b), "openssl writes") {
+	if !strings.Contains(string(b), c.fingerprint) || !strings.Contains(string(b), `"set_by":"root"`) || strings.Contains(string(b), "openssl writes") {
 		t.Fatalf("%s", b)
 	}
+}
 
-	// replaced, not added to: another certificate does not verify the server
-	r.want(200, "PUT", "/api/v1/ldap/ca", r.admin, anotherCertificate(t, r.srv.Auth.Clock().Add(time.Hour)))
-	login("a password not checked before", 503)
-	r.want(200, "PUT", "/api/v1/ldap/ca", r.admin, string(text))
-	login("a password not checked before", 401)
+// replacedNotAddedTo: another certificate does not verify the server.
+func (c *caRun) replacedNotAddedTo() {
+	r := c.r
+	r.want(200, "PUT", "/api/v1/ldap/ca", r.admin, anotherCertificate(c.t, r.srv.Auth.Clock().Add(time.Hour)))
+	c.login("a password not checked before", 503)
+	r.want(200, "PUT", "/api/v1/ldap/ca", r.admin, string(c.text))
+	c.login("a password not checked before", 401)
 	r.want(204, "DELETE", "/api/v1/ldap/ca", r.admin, "")
-	login("yet another password", 503)
+	c.login("yet another password", 503)
+}
 
-	_, b = r.want(200, "GET", "/api/v1/audit?action=ldap.ca.set&limit=100", r.admin, "")
-	if !strings.Contains(string(b), fingerprint) || !strings.Contains(string(b), "removed") || !strings.Contains(string(b), "forbidden") {
-		t.Fatalf("%s", b)
+func (c *caRun) auditOfIt() {
+	_, b := c.r.want(200, "GET", "/api/v1/audit?action=ldap.ca.set&limit=100", c.r.admin, "")
+	if !strings.Contains(string(b), c.fingerprint) || !strings.Contains(string(b), "removed") || !strings.Contains(string(b), "forbidden") {
+		c.t.Fatalf("%s", b)
 	}
 }
